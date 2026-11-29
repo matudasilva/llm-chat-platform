@@ -8,25 +8,21 @@
 > recorded in an ADR. The authoritative live state lives in the Notion Master
 > Project Document; this file is the local AIT V3 planning surface.
 
-## Current next steps — 2026-11-25
+## Current next steps — 2026-11-29
 
-1. **Reconcile and validate ORQ-43's manual model-selection scope.** The
-   backend-managed catalog exposes the approved Bedrock and Vertex entries, and
-   the separate web client now has a thin manual selector. Local operator
-   verification confirmed the catalog and conversation history load from the
-   ORQ-43 backend. This is local evidence only; the web changes remain
-   uncommitted, and production activation is not authorized. Keep `/chat` as
-   the only write path and preserve backend validation, tenant isolation,
-   provider abstraction, atomic persistence, best-effort telemetry, SSE and
+1. **ORQ-43 is Closed Locally and active in production.** The global manual
+   model catalog (Nemotron Nano 3 on Bedrock and Gemini 3.5 Flash-Lite on
+   Vertex, output cap 1024) is served by Cloud Run revision 00020 from release
+   `v1.2.0`; the default route is unchanged. AC8 and AC9b were met with
+   disclosed limits (budget-alert delivery untested, Vertex usage tier
+   unverified, an unexplained invoice residual). Keep `/chat` as the only write
+   path and preserve backend validation, tenant isolation, provider
+   abstraction, atomic persistence, best-effort telemetry, SSE and
    technical-fallback semantics.
-2. **Close AC8 and AC9b with the amended criteria.** The operator approved
-   per-candidate AC8 (retirement at least six months away, or a provider-documented
-   six-month legacy or notice period while Active) and AC9b (observed usage,
-   quotas, budget alerts, enforced caps and accepted risk, with no hard pre-call
-   ceiling claimed). Remaining work: fresh lifecycle and access checks for
-   Nemotron and Gemini, invoice reconciliation of the 2026-11-25 comparison,
-   and committing the T6 runner, tests and evidence. No further paid calls or
-   production activation without separate authorization.
+2. **Finish the ORQ-43 administrative tail.** Sync to the Notion Master Project
+   Document and ORQ Dashboard, decide the six `refresh_pending` diagrams, and
+   confirm the new learning scopes. The web selector is committed in the
+   separate frontend repository and is not yet deployed to a hosted target.
 3. **Keep retrieval debt separate.** ORQ-41's technical limitations and the
    bounded RAG production-path follow-up remain their own work; they are not
    prerequisites to changing ORQ-43's model selector or reason to expand this
