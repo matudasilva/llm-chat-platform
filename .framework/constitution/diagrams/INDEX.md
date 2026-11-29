@@ -8,9 +8,9 @@ existing diagram.
 |---|---|---|---|---|---|---|
 | context | producto | `context.svg` | generado | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
 | architecture | framework | `architecture.svg` | generado | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
-| structural | producto | `structural.svg` | manual | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
-| deployment | producto | `deployment.svg` | manual | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
-| behavior | producto | `behavior.svg` | manual | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
+| structural | producto | `structural.svg` | manual | 2026-11-29 | no | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
+| deployment | producto | `deployment.svg` | manual | 2026-11-29 | no | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
+| behavior | producto | `behavior.svg` | manual | 2026-11-29 | no | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
 | erd | producto | `erd.svg` | manual | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
 
 ## ORQ-42 validation signal (2026-11-18)
@@ -218,3 +218,7 @@ Those are hand-authored product documentation diagrams, governed by `AGENTS.md`
 provider abstraction and the streaming sequence. They are a different artifact class and
 remain the detailed LLD-level view. The diagrams in this directory sit one altitude above
 and are governed by the AIT diagram gate. They reference, they do not duplicate.
+
+## ORQ-43 replan result (2026-11-29)
+
+`structural`, `behavior` and `deployment` were retouched for the manual model catalog and acknowledged. `context`, `architecture` and `erd` stay `refresh_pending` by operator decision: ORQ-43 changed none of their content (no new actors, framework installation or schema), so the signal reflects the Constitution signature only.
