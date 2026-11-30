@@ -1,8 +1,8 @@
-<svg width="900" height="660" viewBox="0 0 900 660" xmlns="http://www.w3.org/2000/svg" role="img">
+<svg width="900" height="700" viewBox="0 0 900 700" xmlns="http://www.w3.org/2000/svg" role="img">
 <title>Phase behaviour and dependencies — llm-chat-platform roadmap</title>
-<desc>Roadmap dependencies after ORQ-42. Phase 0 is closed and Phase 1 is substantially delivered with remaining work. Phase 2 includes a deferred research line, completed production retrieval graduation, and ORQ-42 closed locally with KEEP_STATIC. ORQ-43 delivered a global manual model catalog, closed locally and active in production; Vertex chat is reachable only through that gated catalog. Offline ML routing is conditional on evidence and AI Green is a future extension.</desc>
+<desc>Roadmap dependencies after ORQ-42. Phase 0 is closed and Phase 1 is substantially delivered with remaining work. Phase 2 includes a deferred research line, completed production retrieval graduation, and ORQ-42 closed locally with KEEP_STATIC. ORQ-43 delivered a global manual model catalog, closed locally and active in production; Vertex chat is reachable only through that gated catalog. ORQ-44 is in progress: its Stage A deterministic conversation title is built but not deployed, and the model-generated title (Stage C) stays conditional. Offline ML routing is conditional on evidence and AI Green is a future extension.</desc>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
-<rect width="900" height="660" fill="#FBFAF7"/>
+<rect width="900" height="700" fill="#FBFAF7"/>
 <text x="450" y="36" text-anchor="middle" font-family="sans-serif" font-size="19" font-weight="600" fill="#26215C">Phase behaviour and dependencies</text>
 <text x="450" y="56" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#5F5E5A">Solid green items are delivered; dashed items are planned, deferred or conditional</text>
 <rect x="35" y="82" width="205" height="112" rx="12" fill="#F1EFE8" stroke="#5F5E5A"/>
@@ -28,11 +28,14 @@
 <line x1="712" y1="470" x2="712" y2="488" stroke="#5F5E5A" stroke-width="1.5" marker-end="url(#arrow)"/>
 <rect x="560" y="488" width="305" height="65" rx="10" fill="#E1F5EE" stroke="#0F6E56"/>
 <text x="712" y="510" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="600" fill="#04342C">ORQ-43 · manual model catalog</text><text x="712" y="528" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#085041">closed locally · active in production</text><text x="712" y="543" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#085041">Vertex only via the gated catalog · default route unchanged</text>
+<line x1="712" y1="553" x2="712" y2="571" stroke="#5F5E5A" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="560" y="571" width="305" height="65" rx="10" fill="#FAECE7" stroke="#993C1D" stroke-dasharray="5 4"/>
+<text x="712" y="593" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="600" fill="#4A1B0C">ORQ-44 · conversation titles — in progress</text><text x="712" y="611" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#712B13">Stage A deterministic title built, not deployed</text><text x="712" y="626" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#712B13">model-generated title (Stage C) stays conditional</text>
 <rect x="35" y="365" width="490" height="100" rx="12" fill="#FAECE7" stroke="#993C1D" stroke-dasharray="5 4"/>
 <text x="280" y="391" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="600" fill="#4A1B0C">Offline ML routing baseline</text><text x="280" y="415" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#712B13">unnumbered placeholder · conditional on measured residual gap</text><text x="280" y="444" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#712B13">defer if static or simple routing suffices</text>
 <line x1="560" y1="432" x2="525" y2="432" stroke="#5F5E5A" stroke-width="1.5" marker-end="url(#arrow)"/>
 <line x1="280" y1="465" x2="280" y2="488" stroke="#5F5E5A" stroke-width="1.5" marker-end="url(#arrow)"/>
 <rect x="35" y="488" width="490" height="100" rx="12" fill="#EEEDFE" stroke="#534AB7" stroke-dasharray="5 4"/>
 <text x="280" y="514" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#26215C">Phase 3 — AI Green extension</text><text x="280" y="538" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#3C3489">energy / CO2e telemetry · carbon-aware routing</text><text x="280" y="558" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#3C3489">semantic cache · green LLMOps dashboard</text><text x="280" y="578" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="600" fill="#534AB7">future extension</text>
-<text x="450" y="630" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#8A8880">Roadmap placeholders are unreserved; ordering changes require an explicit recorded decision.</text>
+<text x="450" y="670" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#8A8880">Roadmap placeholders are unreserved; ordering changes require an explicit recorded decision.</text>
 </svg>

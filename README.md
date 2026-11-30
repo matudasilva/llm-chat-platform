@@ -323,6 +323,10 @@ The platform exposes read-only endpoints to inspect persisted conversations:
 - `GET /conversations/{conversation_id}`
   - Returns conversation metadata plus ordered messages (`created_at ASC`).
 
+Both responses include the nullable `title` (ORQ-44) as their last key. It is `null` for
+conversations created before the feature or while `CONVERSATION_TITLE_ENABLED` is off, and a stored
+title is returned whether or not the flag is on.
+
 Constraints:
 
 - No write operations
@@ -593,6 +597,26 @@ Lightweight feedback updates the successful assistant `UsageEvent` through
 `PUT /chat/messages/{message_id}/feedback` with `{"rating":"up"}` or `{"rating":"down"}`.
 The target is tenant-scoped; identical retries are no-ops, and no Conversation or Message is
 created or modified.
+
+### Conversation titles (ORQ-44 Stage A)
+
+`CONVERSATION_TITLE_ENABLED=false` by default. When enabled, a conversation created by `/chat` gets
+a title derived deterministically from its first user message: Unicode NFC, line breaks and control
+characters removed, Markdown formatting characters stripped, whitespace collapsed, and a cut at a
+word boundary with a trailing `…` to at most `CONVERSATION_TITLE_MAX_CHARS` code points (default
+60; valid range 20 to 255, the width of `conversations.title`; an invalid value fails startup). A
+message with nothing printable left yields `New conversation`.
+
+The title comes from `app/core/domain/conversation_title.py` (standard library only, no model
+call) and is written with the `Conversation` row inside the existing transaction of both the
+streaming and the non-streaming path, so it commits or rolls back with the conversation. It is
+never recomputed or backfilled: continuing a conversation, and every conversation created while the
+flag was off, keep the stored value (`null` for legacy rows). There is no rename or title endpoint
+and no schema change (the column has existed since the initial migration). With the flag off, the
+only difference from the previous behavior is the additive `title: null` in the read endpoints.
+
+A model-generated title (a Task Model upgrade of this baseline) is a separate, conditional stage
+and is not implemented.
 
 ---
 

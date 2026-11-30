@@ -2538,4 +2538,39 @@ through a mock HTTP transport and fake token provider, including context and
 usage finalization. These tests make no paid calls and do not establish live
 model eligibility, account access, capacity, quality or price.
 
+## Appendix AP — ORQ-44 Stage A deterministic conversation titles (2026-11-30)
+
+Stage A persists a deterministic title with each new conversation (§15.11). The title service is a
+pure standard-library function; the routes only call it where they already construct the
+`Conversation`, inside the existing transaction of both `/chat` paths. No model, executor, queue,
+extra transaction, endpoint, schema change, dependency or provider logic was added, and
+`CONVERSATION_TITLE_ENABLED` is `false` by default.
+
+Evidence:
+
+* Title rules: 39 tests (`tests/core/test_conversation_title.py`), including boundaries,
+  supplementary characters and a seeded property test; six deliberate mutations of the rules were
+  each caught.
+* Settings: 18 tests cover the defaults, environment parsing and the 20 to 255 bound at startup.
+* Routes: 14 tests drive the real `/chat` (streaming and non-streaming) and `/conversations`
+  routes through a real SQLAlchemy session on SQLite: persistence, the configured bound, rollback
+  after an injected database failure, continuation and legacy rows never gaining a title, the
+  flag-off baseline (same SSE sequence, `done` keys and usage events), two-tenant isolation and
+  the absence of any rename endpoint.
+* PostgreSQL: 10 tests, executed and not skipped, against `pgvector/pgvector:pg16` (PostgreSQL
+  16.14) migrated to Alembic head `e4b7f21c9a06`, where `conversations.title` is
+  `character varying(255)`. They cover persistence in a real transaction, a 255-character title of
+  supplementary characters read back unchanged, the column boundary (255 accepted, 256 rejected),
+  rollback after a trigger-injected failure in both modes, and two-tenant isolation. The CI
+  workflows do not run `postgres`-marked tests, so this evidence is local.
+* Whole backend tree, hermetic: 2,324 passed, 340 skipped.
+* Frontend (`llm-chat-platform-web`): the sidebar shows the title in place of the message count
+  and keeps the short id; a null, empty, whitespace-only or absent title keeps the previous label;
+  110 tests pass (98 before), with lint and type checks clean.
+* Manual local run: against a local PostgreSQL, with the stub provider and with the real chat
+  providers, the sidebar showed each conversation's title, equal to its first message by design.
+
+Not established: any deployment, a CI database job, a browser-rendered visual check by the agent,
+and any model-generated title (Stage C stays conditional and unimplemented).
+
 **End of appendix — complements the live LLD document**

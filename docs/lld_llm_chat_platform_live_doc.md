@@ -343,7 +343,8 @@ Fields:
 * `id: UUID (PK)`
 * `created_at`
 * `updated_at`
-* `title` (nullable)
+* `title` (nullable, `VARCHAR(255)`; written once, at creation, by the deterministic title
+  service when `CONVERSATION_TITLE_ENABLED` is on — see §15.11)
 * `metadata` (nullable, JSONB)
 
 Semantics:
@@ -843,6 +844,28 @@ The endpoint remains under the literal `/chat` write surface and never inserts o
 Conversation or Message. It preserves UsageEvent cardinality, status, token, cost, and trace
 semantics. CORS explicitly permits `PUT` for browser clients.
 
+### 15.11 Conversation title (ORQ-44 Stage A)
+
+When `CONVERSATION_TITLE_ENABLED` is `true` (default `false`), the `/chat` route builds the new
+`Conversation` with the title returned by `fallback_title()`
+(`app/core/domain/conversation_title.py`, standard library only). It is a pure function of the
+first user message and `CONVERSATION_TITLE_MAX_CHARS` (default 60, valid range 20 to 255,
+validated at startup by the same module): NFC normalization, line breaks and tab to spaces,
+control and format characters dropped, Markdown formatting characters removed, whitespace
+collapsed, quotation marks stripped from both ends, then a cut at the last space within
+`limit - 1` code points with a trailing `…`. An input with nothing printable left becomes
+`New conversation`.
+
+The title is assigned where each path already constructs the `Conversation`: inside the existing
+`db.begin()` of the non-streaming path, and in the persistence transaction of the streaming path,
+which runs after the provider stream has closed and before `done`. No second transaction, task,
+executor, provider call or endpoint is involved, so the title is atomic with the conversation: a
+failure that rolls the turn back leaves no conversation and no title. Existing conversations are
+not retitled or backfilled, and continuing a conversation never touches `title`. SSE events and
+payloads, cache behavior and tenant scoping are unchanged, and the read endpoints (§21.3) return
+`title` additively. A model-generated title is a conditional later stage (ORQ-44 Stage C) and is
+not part of this behavior.
+
 ---
 
 ## 16. Observed failure modes (and resolutions)
@@ -1109,12 +1132,14 @@ Implemented and validated endpoints:
   * pagination (`limit`, `offset`)
   * ordered by `created_at`
   * returns metadata only (no messages)
+  * includes the nullable `title` as its last key (ORQ-44, §15.11)
 
 * `GET /conversations/{id}`
 
   * returns 404 if not found
   * loads conversation and associated messages
   * deterministic ordering (`sequence ASC`)
+  * includes the nullable `title` as its last key (ORQ-44, §15.11)
 
 ### 21.4 Read-path — Usage Events (Auditing)
 
