@@ -28,6 +28,7 @@ def _conversation() -> SimpleNamespace:
         id=CONVERSATION_ID,
         created_at=CREATED_AT,
         updated_at=CREATED_AT,
+        title=None,
     )
 
 
@@ -74,7 +75,8 @@ async def test_response_schema_is_unchanged(
 
     assert resp.status_code == 200
     body = resp.json()
-    assert set(body) == {"id", "created_at", "updated_at", "messages"}
+    # ORQ-44 adds only the nullable `title`; every earlier key is unchanged.
+    assert set(body) == {"id", "created_at", "updated_at", "messages", "title"}
     assert body["id"] == str(CONVERSATION_ID)
     assert len(body["messages"]) == 2
     for message in body["messages"]:

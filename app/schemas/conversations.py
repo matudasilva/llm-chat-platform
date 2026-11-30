@@ -25,6 +25,7 @@ class ConversationDetailOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     messages: list[ConversationMessageOut]
+    title: str | None = None
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
@@ -34,6 +35,7 @@ class ConversationListItemOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     message_count: int
+    title: str | None = None
 
 
 class ConversationListOut(BaseModel):

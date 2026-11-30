@@ -20,6 +20,7 @@ def _conversation() -> SimpleNamespace:
         id=CONVERSATION_ID,
         created_at=CREATED_AT,
         updated_at=UPDATED_AT,
+        title=None,
     )
 
 
@@ -113,7 +114,8 @@ async def test_get_conversation_includes_messages(
     assert body["id"] == str(CONVERSATION_ID)
     assert body["created_at"] == CREATED_AT.isoformat().replace("+00:00", "Z")
     assert body["updated_at"] == UPDATED_AT.isoformat().replace("+00:00", "Z")
-    assert list(body.keys()) == ["id", "created_at", "updated_at", "messages"]
+    assert list(body.keys()) == ["id", "created_at", "updated_at", "messages", "title"]
+    assert body["title"] is None
     assert isinstance(body["messages"], list)
     assert len(body["messages"]) == 4
 

@@ -5,6 +5,8 @@ from typing import Annotated, Any
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
+from app.core.domain.conversation_title import DEFAULT_TITLE_MAX_CHARS, validate_title_max_chars
+
 
 class TokenRates(BaseModel):
     # Cost per 1K tokens, expressed in your chosen currency unit (e.g., USD).
@@ -230,6 +232,15 @@ class Settings(BaseSettings):
     conversation_history_enabled: bool = False
     conversation_history_timeout_s: float = 5.0
 
+    # ORQ-44 Stage A (T3): deterministic conversation titles. Off by default so
+    # no deployment starts writing a title merely by updating. The title is
+    # derived from the first user message and persisted in the same business
+    # transaction that creates the conversation; no model is involved. The
+    # bound shares one definition with the title service (valid 20..255, the
+    # size of `conversations.title`), so an invalid value fails at startup.
+    conversation_title_enabled: bool = False
+    conversation_title_max_chars: int = DEFAULT_TITLE_MAX_CHARS
+
     # ORQ-37 T12 (Gate B1): bounds the history read **in SQL**, upstream of the
     # assembler's own message/char caps. Today `list_messages_for_conversation`
     # carries no `LIMIT` at all, so an arbitrarily long conversation is fetched
@@ -418,6 +429,11 @@ class Settings(BaseSettings):
         if value <= 0:
             raise ValueError("conversation_history_max_rows must be > 0")
         return value
+
+    @field_validator("conversation_title_max_chars")
+    @classmethod
+    def validate_conversation_title_max_chars(cls, value: int) -> int:
+        return validate_title_max_chars(value)
 
     @field_validator("conversation_history_timeout_s")
     @classmethod

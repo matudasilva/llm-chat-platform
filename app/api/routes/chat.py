@@ -18,6 +18,7 @@ from app.core.domain.added_context_budget import enforce_added_context_cap
 from app.core.domain.chat_memory import ChatMemoryContext
 from app.core.domain.chat_service import ChatService
 from app.core.domain.chat_types import ChatServiceResult
+from app.core.domain.conversation_title import fallback_title
 from app.core.utils.costs import estimate_generation_cost_usd
 from app.core.domain.errors import ProviderExecutionError, ProviderTimeoutError
 from app.core.domain.provider import ProviderResult
@@ -95,6 +96,19 @@ async def _close_stream(chunks: Any) -> None:
         await asyncio.wait_for(asyncio.shield(task), timeout=_STREAM_CLEANUP_TIMEOUT_S)
     except Exception:
         pass
+
+
+def _new_conversation_title(configuration: Any, first_user_message: str) -> str | None:
+    """ORQ-44 Stage A: the deterministic title of a conversation being created.
+
+    A pure function of the first user message, evaluated inside the business
+    transaction that creates the conversation, so the title and the conversation
+    commit or roll back together. ``None`` when the flag is off, which leaves the
+    column exactly as it was before this change.
+    """
+    if not configuration.conversation_title_enabled:
+        return None
+    return fallback_title(first_user_message, configuration.conversation_title_max_chars)
 
 
 def _sse(event: str, data: str) -> str:
@@ -524,7 +538,11 @@ async def chat(
                 async with db.begin():
                     # Conversation: create or validate (tenant-scoped)
                     if is_new_conversation:
-                        conv = Conversation(id=conversation_id, tenant_id=tenant_id)
+                        conv = Conversation(
+                            id=conversation_id,
+                            tenant_id=tenant_id,
+                            title=_new_conversation_title(configuration, payload.message),
+                        )
                         db.add(conv)
                         await db.flush()
                     else:
@@ -705,7 +723,11 @@ async def chat(
         async with db.begin():
             # 1) Conversation: create or validate (tenant-scoped)
             if is_new_conversation:
-                conv = Conversation(id=conversation_id, tenant_id=tenant_id)
+                conv = Conversation(
+                    id=conversation_id,
+                    tenant_id=tenant_id,
+                    title=_new_conversation_title(configuration, payload.message),
+                )
                 db.add(conv)
                 await db.flush()
             else:
