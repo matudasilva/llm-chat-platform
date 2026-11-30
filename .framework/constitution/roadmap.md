@@ -26,12 +26,70 @@
 3. **Keep retrieval debt separate.** ORQ-41's technical limitations and the
    bounded RAG production-path follow-up remain their own work; they are not
    prerequisites to changing ORQ-43's model selector or reason to expand this
-   ORQ.
+   ORQ. Update 2026-11-29: the operator decided this follow-up is its own ORQ
+   (RAG Production Enablement), sequenced after Conversation Title Generation;
+   see the Minimum Usable Platform track below.
 4. **Defer learned routing and AI Green.** Consider the ML-routing placeholder
    only after measured evidence shows a residual gap simple rules cannot
    address. AI Green remains future work; no energy/CO2e measurement or
    carbon-aware operation is part of ORQ-43. Placeholder numbers do not reserve
    ORQs.
+
+### Minimum Usable Platform track — registered 2026-11-29
+
+Operator-directed order for reaching daily use of the platform (dogfooding)
+before adding architectural complexity or advanced optimization. Items are
+unreserved placeholders: numbers are assigned only when `fw-plan` claims them,
+and only the first item is open for planning. None of them authorizes
+implementation, paid calls or production activation.
+
+1. **Task Model Foundation & Conversation Title Generation** (ORQ-44, planned
+   2026-11-30). A short conversation title shown in the web sidebar, delivered
+   in stages. Stage A: a deterministic title persisted in the existing
+   transaction, exposed by the conversations API and shown in the sidebar, with
+   `/chat` and streaming unaffected. Stage B: Amazon Nova Micro selected as the
+   principal Task Model against that baseline under the frozen criteria, its
+   cost-bound evidence still pending. Stage C: an optional best-effort model
+   upgrade after commit, conditional on that evidence and on a validation with
+   unseen messages, and not part of the immediate implementation. Chat Model,
+   Task Model and local text processing are separate roles over one catalog with
+   an optional `supported_roles` attribute. Manual rename and every other Task
+   Model use are out of scope.
+2. **RAG Production Enablement** (separate ORQ, operator decision 2026-11-29).
+   Enable the existing RAG path in production behind its flags. It inherits the
+   failed or unmeasured ORQ-37 gates without waiving them, defines operational
+   acceptance criteria before measuring, requires explicit operator approval for
+   the production change, and demonstrates rollback. The production corpus
+   scope is decided at its planning. It is not opened concurrently with the
+   implementation of item 1 unless the operator decides otherwise.
+3. **Document Upload and Conversation-Scoped RAG.** Attach PDF (text), TXT and
+   Markdown files from the chat, reusing the existing RAG pipeline with tenant
+   and conversation isolation and citations. No OCR, advanced multimodal
+   processing, new vector engine or new infrastructure without approval. It
+   depends on item 2.
+4. **Multi-Provider Web Search Integration.** A provider-independent search
+   contract with Tavily first, Exa second and Parallel as a future candidate,
+   activated manually from the chat. A deterministic `free_tier_first` provider
+   policy (no LLM selects the provider) with independent per-provider budgets
+   enforced by a concurrency-safe control rather than best-effort telemetry;
+   paid use off by default; prompt-injection protection for external sources.
+   Official free tiers, prices, billing requirements, usage APIs, spend limits
+   and terms are verified before its spec.
+5. **Native Tool Calling.** Designed only after web search is consolidated:
+   provider-agnostic tool contracts with bounded iterations, time and cost, and
+   streaming compatibility. No MCP, LangGraph or multi-agent orchestration yet.
+6. **Daily Usage and Stabilization.** An evidence-gathering period (UX, answer
+   and retrieval quality, latency, cost, operational failures) that decides
+   priorities before resuming advanced memory, routing or RAG optimization.
+
+Separate item, registered 2026-11-30 (not part of the track): **Bedrock model
+lifecycle watch.** Bedrock publishes end-of-life floors that fall inside the next
+months. The legacy default model named in the appendix and the price snapshot
+(`nvidia.nemotron-nano-12b-v2`) is Legacy with EOL 2027-03-30; a read-only check
+on 2026-11-30 found production using a different default (`nvidia.nemotron-super-3-120b`,
+EOL no sooner than 2027-03-11), whose rates are missing from the price snapshot.
+Schedule a lifecycle and price-snapshot review through `fw-replan`; ORQ-44 changes
+nothing here.
 
 The sequence below contains historical planning snapshots. It does not authorize
 implementation, paid calls or production activation.
