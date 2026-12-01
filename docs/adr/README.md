@@ -88,3 +88,4 @@ Ver [`template.md`](template.md) para la estructura mínima de un nuevo ADR.
 | [018](018-version-cache-policy-identity.md) | Version Cache Identity for Routing Policy | Accepted (bounded isolation) | 2026-11-17 |
 | [019](019-isolated-candidate-eligibility.md) | Isolated Candidate Eligibility Against Trusted Records | Accepted (isolated preparation) | 2026-11-18 |
 | [020](020-global-manual-model-catalog.md) | Admit Global Manual Model Selections | Accepted | 2026-11-23 |
+| [021](021-upgrade-conversation-titles-through-a-validated-task-model.md) | Upgrade Conversation Titles Through a Validated Task Model After Commit | Accepted (implemented dark) | 2026-12-01 |
