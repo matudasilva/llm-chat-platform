@@ -197,3 +197,91 @@ async def test_every_title_slot_can_hold_a_connection_while_the_chat_still_commi
         assert response.status_code == 200 and response.json()["status"] == "success"
     assert await asyncio.gather(*blocked) == [1] * limit  # released locks: all four statements complete
     assert harness.engine.pool.checkedout() == 0
+
+
+# --- AC10 metrics, AC11 competing writers and maximum-length titles ----------------------------------------------
+
+EMOJI = "\U0001f600"  # one code point, four UTF-8 bytes
+METRIC_COLUMNS = ("mode, retrieval_outcome, memory_outcome, generation_outcome, estimated_cost_usd, input_tokens, output_tokens, "
+                  "ebm25_latency_ms, rewrite_calls, retrieve_calls, rerank_calls, evaluate_calls, generate_calls, fallback_used, "
+                  "history_truncated, ebm25_selected_count, history_row_cap_reached")
+
+
+async def test_the_request_metrics_row_exists_when_the_title_provider_is_called_and_does_not_include_the_title_time(
+        wired, migrated_database_url, monkeypatch) -> None:
+    case, install = wired
+    harness, tenant, baseline_tenant = case.harness, case.tenant(), case.tenant()
+    monkeypatch.setattr(app.state, "ops_db_sessionmaker", harness.maker, raising=False)  # the operational seam, same database
+    harness.use(enabled=True, rag_request_metrics_enabled=True)
+    delay = 0.6
+
+    class Asserting(FakeProvider):
+        rows_at_call = None
+
+        async def generate(self, provider_input):
+            engine = create_async_engine(migrated_database_url)  # its own connection: this runs in the job's private loop
+            try:
+                async with engine.connect() as connection:
+                    type(self).rows_at_call = (await connection.execute(
+                        text("SELECT count(*) FROM rag_request_metrics WHERE tenant_id = :t"), {"t": tenant})).scalar_one()
+            finally:
+                await engine.dispose()
+            await asyncio.sleep(delay)  # an injected title delay
+            return await super().generate(provider_input)
+
+    try:
+        monkeypatch.setattr(app.state, "title_upgrader", None, raising=False)  # the flag-off baseline
+        assert (await harness.chat(MESSAGE, tenant=baseline_tenant)).status_code == 200
+        provider = Asserting("Rotating AWS keys")
+        install(provider, deadline_s=3.0)
+        assert (await harness.chat(MESSAGE, tenant=tenant)).status_code == 200
+
+        assert Asserting.rows_at_call == 1  # the metrics row had been written when the provider was called
+        assert await harness.rows("SELECT title FROM conversations WHERE tenant_id = :t", t=tenant) == [("Rotating AWS keys",)]
+        (latency,) = (await harness.rows("SELECT total_latency_ms FROM rag_request_metrics WHERE tenant_id = :t", t=tenant))[0]
+        assert latency is not None and latency < delay * 1000  # title time is excluded from total_latency_ms
+        mine = await harness.rows(f"SELECT {METRIC_COLUMNS} FROM rag_request_metrics WHERE tenant_id = :t", t=tenant)
+        base = await harness.rows(f"SELECT {METRIC_COLUMNS} FROM rag_request_metrics WHERE tenant_id = :t", t=baseline_tenant)
+        assert mine == base and len(mine) == 1  # every other metrics field equals its flag-off value
+    finally:
+        for name in (tenant, baseline_tenant):
+            await harness.execute("DELETE FROM rag_request_metrics WHERE tenant_id = :t", t=name)
+
+
+async def test_the_step_still_runs_when_the_metrics_write_fails(wired, monkeypatch) -> None:
+    case, install = wired
+    harness, tenant = case.harness, case.tenant()
+    harness.use(enabled=True, rag_request_metrics_enabled=True)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("operational database unavailable")
+    monkeypatch.setattr(app.state, "ops_db_sessionmaker", broken, raising=False)
+    provider = FakeProvider("Rotating AWS keys")
+    install(provider)
+    assert (await harness.chat(MESSAGE, tenant=tenant)).status_code == 200
+    assert len(provider.calls) == 1
+    assert await harness.rows("SELECT title FROM conversations WHERE tenant_id = :t", t=tenant) == [("Rotating AWS keys",)]
+
+
+async def test_competing_updates_of_the_same_conversation_change_it_exactly_once(wired) -> None:
+    case, _ = wired
+    harness, tenant = case.harness, case.tenant()
+    mine = uuid.UUID(await harness.add_conversation(tenant, "fallback title"))
+    app.state.title_sessionmaker = harness.maker
+    try:
+        results = await asyncio.gather(*(SqlTitleWriter(app).update_title(
+            tenant_id=tenant, conversation_id=mine, fallback="fallback title", title=f"Title {n}", timeout_s=5) for n in range(4)))
+    finally:
+        del app.state.title_sessionmaker
+    assert sorted(results) == [0, 0, 0, 1]  # the fallback predicate lets exactly one writer win
+    ((final,),) = await harness.rows("SELECT title FROM conversations WHERE id = :i", i=str(mine))
+    assert final in {f"Title {n}" for n in range(4)}
+
+
+async def test_a_maximum_length_title_of_supplementary_characters_round_trips_through_the_upgrade(wired) -> None:
+    case, install = wired
+    harness, tenant = case.harness, case.tenant()
+    harness.use(enabled=True, max_chars=255)
+    install(FakeProvider(EMOJI * 255))
+    assert (await harness.chat("x", tenant=tenant)).status_code == 200
+    assert await harness.rows("SELECT title, char_length(title) FROM conversations WHERE tenant_id = :t", t=tenant) == [(EMOJI * 255, 255)]

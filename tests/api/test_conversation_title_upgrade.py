@@ -7,13 +7,17 @@ provider is a fake. The PostgreSQL flavour is ``test_conversation_title_upgrade_
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 import threading
+import time
 import uuid
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio.session import AsyncSessionTransaction
 
 from app.core.domain.conversation_title_upgrade import TitleTarget, TitleUpgrader
 from app.infra.db.conversation_titles import SqlTitleWriter
@@ -281,3 +285,148 @@ async def test_a_failed_chat_never_triggers_the_step(harness, install, stream: b
     assert provider.calls == []
     assert await title_usage(harness) == []
     assert await harness.rows("SELECT count(*) FROM conversations WHERE tenant_id = 'tenant-f'") == [(0,)]
+
+
+# --- AC10 to AC14, AC13: delay bound, saturation, telemetry and cancellation over the real routes ---------------
+
+
+async def test_only_the_created_conversation_changes_when_another_one_shares_its_fallback(harness, install) -> None:
+    install(FakeProvider("Rotating AWS keys"))
+    await harness.add_conversation("tenant-a", MESSAGE)  # an existing conversation with the very same title
+    await harness.chat(MESSAGE, tenant="tenant-a")
+    assert sorted(title for _, title in await titles(harness)) == sorted([MESSAGE, "Rotating AWS keys"])
+    assert await harness.rows("SELECT count(*) FROM conversations WHERE title = :t", t=MESSAGE) == [(1,)]  # the other one is untouched
+
+
+async def test_the_non_streaming_response_waits_at_most_the_deadline_plus_the_grace(harness, install) -> None:
+    provider = FakeProvider(block=True)
+    install(provider, deadline_s=1.2)  # provider timeout 0.2 s
+    started = time.monotonic()
+    try:
+        response = await harness.chat(MESSAGE)
+    finally:
+        provider.release.set()
+    elapsed = time.monotonic() - started
+    assert response.status_code == 200 and 0.2 <= elapsed < 1.2 + 1.0 + 0.5
+    assert await titles(harness) == [("tenant-a", MESSAGE)]
+
+
+async def test_a_saturated_title_executor_leaves_the_chat_and_the_default_executor_alone(harness, install) -> None:
+    blocker = FakeProvider(block=True)
+    upgrader = install(blocker, deadline_s=1.2, max_inflight=1)
+    try:
+        assert (await harness.chat(MESSAGE, tenant="tenant-a")).status_code == 200  # its step timed out; the thread keeps the slot
+        assert upgrader.inflight == 1
+        started = time.monotonic()
+        assert await asyncio.to_thread(lambda: "ok") == "ok"  # chat's executor (the loop default) is unaffected
+        second = await harness.chat("another message", tenant="tenant-b")
+        assert second.status_code == 200 and time.monotonic() - started < 1.0
+        assert upgrader.counters["skipped:no_slot"] == 1  # further requests skip
+        assert await harness.rows("SELECT count(*) FROM conversations WHERE tenant_id = 'tenant-b'") == [(1,)]
+    finally:
+        blocker.release.set()
+
+
+async def test_with_the_only_slot_held_by_a_statement_the_chat_still_commits(harness, install, monkeypatch) -> None:
+    gate, started = asyncio.Event(), asyncio.Event()
+
+    async def stuck(self, **kwargs) -> int:
+        started.set()
+        await gate.wait()
+        return 1
+    monkeypatch.setattr(SqlTitleWriter, "update_title", stuck)
+    upgrader = install(FakeProvider("Rotating AWS keys"), deadline_s=1.2, max_inflight=1)
+    first = asyncio.create_task(harness.chat(MESSAGE, tenant="tenant-a"))
+    await asyncio.wait_for(started.wait(), 3)
+    second = await asyncio.wait_for(harness.chat("another message", tenant="tenant-b"), 3)  # commits while the slot is held
+    assert second.status_code == 200 and upgrader.counters["skipped:no_slot"] == 1
+    gate.set()
+    assert (await first).status_code == 200
+
+
+async def test_feedback_still_targets_the_chat_event_and_the_chat_request_trace_is_unchanged(harness, install) -> None:
+    install(FakeProvider("Rotating AWS keys"))
+    body = (await harness.chat(MESSAGE)).json()
+    assert (await harness.request("PUT", f"/chat/messages/{body['assistant_message_id']}/feedback", json={"rating": "up"})).status_code == 200
+    rows = await harness.rows("SELECT prompt_version, feedback, message_id IS NULL FROM usage_events")
+    title_rows = [r for r in rows if r[0] == "conversation-title-v1"]
+    chat_rows = [r for r in rows if r[0] != "conversation-title-v1"]
+    assert title_rows == [("conversation-title-v1", None, True)]  # no message id, never a feedback target
+    assert chat_rows == [(chat_rows[0][0], "up", False)]  # the feedback landed on the chat event
+    # The chat request id keeps its single event: the title call has its own request id.
+    assert await harness.rows("SELECT count(*) FROM usage_events WHERE request_id = (SELECT request_id FROM usage_events WHERE message_id IS NOT NULL)") == [(1,)]
+
+
+async def test_the_logs_of_the_step_hold_neither_the_message_nor_the_title(harness, install, caplog) -> None:
+    install(FakeProvider("Rotating AWS keys"))
+    caplog.set_level(logging.DEBUG)
+    await harness.chat(MESSAGE)
+    records = [r for r in caplog.records if r.name == "app.core.domain.conversation_title_upgrade"]
+    assert records
+    for record in records:
+        blob = record.getMessage() + repr(record.__dict__)
+        assert MESSAGE not in blob and "Rotating AWS keys" not in blob
+
+
+async def test_cancelling_the_non_streaming_handler_abandons_the_step_and_keeps_the_committed_rows(harness, install) -> None:
+    wire, provider = Wire(stream=False), FakeProvider(block=True)
+    upgrader = install(provider, deadline_s=3.0)
+    task = wire.start()
+    while not provider.started.is_set():
+        await asyncio.sleep(0.01)
+    task.cancel()  # for example a server shutdown
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert await titles(harness) == [("tenant-a", MESSAGE)] and await harness.rows("SELECT count(*) FROM messages") == [(2,)]
+    assert upgrader.inflight == 1  # the thread is still running
+    provider.release.set()
+    for _ in range(300):
+        if upgrader.inflight == 0:
+            break
+        await asyncio.sleep(0.01)
+    assert upgrader.inflight == 0 and await titles(harness) == [("tenant-a", MESSAGE)]  # no write was admitted afterwards
+
+
+async def test_a_statement_admitted_before_the_disconnect_still_commits_and_nothing_else_changes(harness, install, monkeypatch) -> None:
+    original, started = SqlTitleWriter.update_title, asyncio.Event()
+
+    async def delayed(self, **kwargs) -> int:
+        started.set()
+        await asyncio.sleep(0.4)  # a delayed statement
+        return await original(self, **kwargs)
+    monkeypatch.setattr(SqlTitleWriter, "update_title", delayed)
+    wire, upgrader = Wire(), install(FakeProvider("Rotating AWS keys"), deadline_s=3.0)
+    task = wire.start()
+    await asyncio.wait_for(started.wait(), 3)
+    wire.disconnect.set()
+    await asyncio.wait_for(task, 3)
+    for _ in range(300):
+        if upgrader.inflight == 0:
+            break
+        await asyncio.sleep(0.01)
+    assert upgrader.inflight == 0
+    assert await titles(harness) == [("tenant-a", "Rotating AWS keys")]  # an admitted statement may still commit: never partial
+    assert await harness.rows("SELECT count(*) FROM messages") == [(2,)]
+
+
+async def test_a_cancellation_while_the_business_commit_is_pending_never_starts_the_step(harness, install, monkeypatch) -> None:
+    state, reached, gate = {"armed": True}, asyncio.Event(), asyncio.Event()
+    original = AsyncSessionTransaction.__aexit__
+
+    async def held(self, type_, value, traceback):
+        if state["armed"] and type_ is None:  # the first normal exit is the chat's own commit
+            state["armed"] = False
+            reached.set()
+            await gate.wait()  # the test controls when the commit completes
+        return await original(self, type_, value, traceback)
+    monkeypatch.setattr(AsyncSessionTransaction, "__aexit__", held)
+    wire, provider = Wire(), FakeProvider("Rotating AWS keys")
+    install(provider)
+    task = wire.start()
+    await asyncio.wait_for(reached.wait(), 3)
+    wire.disconnect.set()  # the client leaves while the commit has not completed
+    await asyncio.wait_for(task, 3)
+    gate.set()
+    await asyncio.sleep(0.2)
+    assert provider.calls == [] and await title_usage(harness) == []  # no upgrade without a confirmed commit
+    assert await harness.rows("SELECT title FROM conversations") in ([], [(MESSAGE,)])  # rolled back, or committed with the fallback
