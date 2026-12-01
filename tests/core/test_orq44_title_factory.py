@@ -22,6 +22,10 @@ NOVA = ("bedrock", "amazon.nova-micro-v1:0", "us-east-1")
 OTHER = ("bedrock", "amazon.nova-lite-v1:0", "us-east-1")
 STAMP = title_contract_hash(provider="bedrock", model=NOVA[1], location=NOVA[2], adapter_profile=BEDROCK_TITLE_PROFILE,
                             extract_chars=500, output_tokens=32)
+OTHER_STAMP = title_contract_hash(provider="bedrock", model=OTHER[1], location=OTHER[2], adapter_profile=BEDROCK_TITLE_PROFILE,
+                                extract_chars=500, output_tokens=32)
+WEST_STAMP = title_contract_hash(provider="bedrock", model=NOVA[1], location="us-west-2", adapter_profile=BEDROCK_TITLE_PROFILE,
+                                 extract_chars=500, output_tokens=32)
 
 
 class FakeClient:
@@ -94,6 +98,11 @@ def test_an_eligible_entry_yields_an_upgrader_and_builds_one_shared_client(clien
     ("disabled entry", lambda: generation({**eligible_entry(), "enabled": False})),
     ("no stamp recorded", lambda: generation(entry("title-1", NOVA, supported_roles=["task"]))),
     ("stamp of another model", lambda: generation(entry("title-1", OTHER, supported_roles=["task"], title_contract=STAMP))),
+    ("self-consistent stamp for another model", lambda: generation(
+        entry("title-1", OTHER, supported_roles=["task"], title_contract=OTHER_STAMP), allowed=(OTHER,))),
+    ("self-consistent stamp for another location", lambda: generation(
+        entry("title-1", ("bedrock", NOVA[1], "us-west-2"), supported_roles=["task"], title_contract=WEST_STAMP),
+        allowed=(("bedrock", NOVA[1], "us-west-2"),))),
     ("another location", lambda: generation(entry("title-1", ("bedrock", NOVA[1], "us-west-2"), supported_roles=["task"], title_contract=STAMP),
                                             allowed=(NOVA, ("bedrock", NOVA[1], "us-west-2")))),
     ("lower extract length", lambda: generation(eligible_entry(), conversation_title_extract_chars=499)),

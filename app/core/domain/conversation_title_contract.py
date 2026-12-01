@@ -36,6 +36,10 @@ SYSTEM_PROMPT = (
 )
 PROMPT_SHA256 = "ca0210bd85ef57d927ba348d8fe65baecde5abcce7fe3a82e4a3b966756f432b"
 
+# Contracts validated for title generation, controlled by code and not by configuration: only the exact contract
+# with prompt v5 that passed the unseen validation (ORQ-44 T7b). A stamp that is merely self-consistent is not enough.
+APPROVED_CONTRACT_STAMPS = frozenset({"8101f847ab9fbd8b77c89d03fd6c7828e2e575cb5acbddd34101c51bd3c3f656"})
+
 
 def prompt_sha256() -> str:
     return hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()

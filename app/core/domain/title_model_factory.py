@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.core.domain.conversation_title_contract import title_contract_hash
+from app.core.domain.conversation_title_contract import APPROVED_CONTRACT_STAMPS, title_contract_hash
 from app.core.domain.conversation_title_upgrade import RESERVE_S, TitleTarget, TitleUpgrader, TitleWriter
 from app.core.domain.provider_factory import build_title_provider, build_title_runtime_client, title_adapter_profile
 
@@ -39,6 +39,8 @@ def build_title_upgrader(generation: Any, writer: TitleWriter) -> TitleUpgrader 
         extract_chars=cfg.conversation_title_extract_chars, output_tokens=cfg.conversation_title_output_tokens)
     if entry.title_contract != expected:
         return _off("title_contract_mismatch")
+    if expected not in APPROVED_CONTRACT_STAMPS:
+        return _off("contract_not_approved")
     # One adapter attempt and the title provider timeout: a retryable error must cost one call.
     title_cfg = cfg.replace(
         provider_timeout_s=max(cfg.conversation_title_deadline_s - RESERVE_S, 0.05),

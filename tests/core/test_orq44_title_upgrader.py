@@ -178,6 +178,7 @@ async def test_cancelling_the_await_does_not_release_the_slot() -> None:
         await task
     assert upgrader.inflight == 1  # the job is still running in its thread
     assert writer.updates == [] and writer.usage == []
+    assert upgrader.counters["usage_lost"] == 1  # the cancelled call's usage is counted as lost, never estimated
     provider.release.set()
     assert await settled(upgrader)
 
@@ -250,7 +251,7 @@ async def test_after_the_deadline_no_update_is_admitted() -> None:
     clock = lambda: next(ticks, 5.0)  # noqa: E731 - started at 0, everything after the provider is past the deadline
     provider, writer = FakeProvider(), FakeWriter()
     assert await run(make(provider, writer, clock=clock)) == "skipped:expired"
-    assert writer.updates == [] and writer.usage[0]["status"] == "success"
+    assert writer.updates == [] and writer.usage == []  # no usage write after the deadline: the loss is counted
 
 
 async def test_no_row_matched_means_nothing_was_overwritten() -> None:
@@ -288,3 +289,19 @@ async def test_after_shutdown_the_step_fails_closed_and_closes_the_client() -> N
     assert closed == [True]
     assert (await run(upgrader)).startswith("failed:")
     assert await settled(upgrader)
+
+
+async def test_no_usage_is_written_once_admission_has_closed_and_the_loss_is_counted() -> None:
+    from app.core.domain.conversation_title_upgrade import _Admission
+
+    writer = FakeWriter()
+    upgrader = make(FakeProvider(), writer)
+    admission = _Admission()
+    admission.open = False  # cancelled or expired before the usage record
+    hold = upgrader._slots.try_acquire()
+    assert hold is not None
+    await upgrader._persist(hold, admission, time.monotonic() + 10, "tenant-a", CONVERSATION, FALLBACK, None, None,
+                            "error", "timeout", 5, uuid.uuid4())
+    assert writer.usage == [] and writer.updates == []
+    assert upgrader.counters["usage_lost"] == 1
+    assert upgrader.inflight == 0  # the persistence task released its part of the slot

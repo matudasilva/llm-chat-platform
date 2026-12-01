@@ -207,6 +207,9 @@ class TitleUpgrader:
             future.add_done_callback(lambda _future: hold.finish())  # also fires if cancelled before it starts
             result = await asyncio.wait_for(asyncio.wrap_future(future), max(target.deadline_s - RESERVE_S, 0.05))
         except asyncio.CancelledError:
+            # Cancelled while the call was in flight: its usage cannot be recorded. Counted, never estimated.
+            self.counters["usage_lost"] += 1
+            logger.warning("title.usage_lost", extra={"event": "title.usage_lost", "request_id": str(request_id)})
             raise
         except TimeoutError:
             status, error_kind = "timeout", "timeout"
@@ -257,16 +260,21 @@ class TitleUpgrader:
                         outcome = "failed:write"
                 else:
                     outcome = "skipped:expired"
-            try:
-                await self._writer.record_usage(
-                    request_id=request_id, provider=result.provider if result else self._target.provider,
-                    model_version=result.model_version if result else "unknown", status=status,
-                    latency_ms=result.latency_ms if result is not None and result.latency_ms is not None else latency_ms,
-                    input_tokens=result.input_tokens if result else None,
-                    output_tokens=result.output_tokens if result else None,
-                    total_tokens=result.total_tokens if result else None,
-                    error_kind=error_kind, timeout_s=max(deadline - clock(), 0.05))
-            except Exception:
+            if admission.open and clock() < deadline:
+                try:
+                    await self._writer.record_usage(
+                        request_id=request_id, provider=result.provider if result else self._target.provider,
+                        model_version=result.model_version if result else "unknown", status=status,
+                        latency_ms=result.latency_ms if result is not None and result.latency_ms is not None else latency_ms,
+                        input_tokens=result.input_tokens if result else None,
+                        output_tokens=result.output_tokens if result else None,
+                        total_tokens=result.total_tokens if result else None,
+                        error_kind=error_kind, timeout_s=max(deadline - clock(), 0.05))
+                except Exception:
+                    self.counters["usage_lost"] += 1
+                    logger.warning("title.usage_lost", extra={"event": "title.usage_lost", "request_id": str(request_id)})
+            else:
+                # Admission closed by cancellation or the deadline: no new usage write; the loss is counted once.
                 self.counters["usage_lost"] += 1
                 logger.warning("title.usage_lost", extra={"event": "title.usage_lost", "request_id": str(request_id)})
             self.counters[outcome] += 1
