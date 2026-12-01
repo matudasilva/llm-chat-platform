@@ -487,19 +487,36 @@ async def test_a_cancellation_while_the_business_commit_is_pending_never_starts_
 
 
 async def test_a_non_streaming_commit_that_fails_after_the_provider_result_never_starts_the_step(harness, install, monkeypatch) -> None:
-    """The business commit fails after the chat's provider result exists: a rolled-back conversation is never upgraded."""
+    """The business commit fails after the chat's provider result exists: nothing is persisted, no title call, no title UPDATE."""
     original = AsyncSessionTransaction.__aexit__
+    injected: list[str] = []
 
-    async def failing_commit(self, type_, value, traceback):
+    async def failing_business_commit(self, type_, value, traceback):
         flushed = list(self.session.sync_session.identity_map.values()) if type_ is None else []
-        if type_ is None and any(isinstance(item, Conversation) for item in flushed):  # the business commit only
+        if type_ is None and any(isinstance(item, Conversation) for item in flushed):  # the business commit, not the reads
+            injected.append("business commit")
             await original(self, RuntimeError, RuntimeError("commit failed"), None)  # roll back
             raise RuntimeError("commit failed")
         return await original(self, type_, value, traceback)
+
+    updates: list[dict] = []
+    real_update = SqlTitleWriter.update_title
+
+    async def spy_update(self, **kwargs):
+        updates.append(kwargs)
+        return await real_update(self, **kwargs)
+
     provider = FakeProvider("Rotating AWS keys")
-    install(provider)
-    monkeypatch.setattr(AsyncSessionTransaction, "__aexit__", failing_commit)
+    upgrader = install(provider)
+    monkeypatch.setattr(AsyncSessionTransaction, "__aexit__", failing_business_commit)
+    monkeypatch.setattr(SqlTitleWriter, "update_title", spy_update)
     response = await harness.chat(MESSAGE, tenant="tenant-z")
     monkeypatch.setattr(AsyncSessionTransaction, "__aexit__", original)
-    assert response.status_code in (200, 500) and provider.calls == []
+
+    assert injected == ["business commit"]  # the injected fault is the business transaction
+    assert response.status_code == 200 and response.json()["status"] == "error"
     assert await harness.rows("SELECT count(*) FROM conversations WHERE tenant_id = 'tenant-z'") == [(0,)]
+    assert await harness.rows("SELECT count(*) FROM messages WHERE tenant_id = 'tenant-z'") == [(0,)]
+    assert provider.calls == []  # no Task Model call
+    assert updates == [] and not upgrader.counters  # no title UPDATE and no step at all
+    assert await title_usage(harness) == []
