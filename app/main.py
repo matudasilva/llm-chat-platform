@@ -13,6 +13,8 @@ from app.api.runtime_ops import router as runtime_ops_router
 from app.core.observability.tracing import init_tracing, shutdown_tracing
 from app.core.settings import settings
 from app.core.domain.manual_model_catalog import build_chat_generation
+from app.core.domain.title_model_factory import build_title_upgrader
+from app.infra.db.conversation_titles import SqlTitleWriter
 from app.http.middleware.request_context import RequestContextMiddleware
 from app.http.middleware.request_size_limit import RequestSizeLimitMiddleware
 from app.http.middleware.staging_guard import StagingGuardMiddleware
@@ -68,6 +70,14 @@ async def lifespan(app: FastAPI):
     app.state.chat_generation = build_chat_generation(settings)
     init_db(app)          # <-- crea engine + sessionmaker en app.state
 
+    # ORQ-44 Stage C: resolve the one eligible Task Model once; any failure leaves only the
+    # deterministic title (Stage A) and never blocks startup.
+    app.state.title_upgrader = None
+    try:
+        app.state.title_upgrader = build_title_upgrader(app.state.chat_generation, SqlTitleWriter(app))
+    except Exception:
+        logger.warning("title upgrader not configured", exc_info=False)
+
     # ORQ-37 Gate A: tracing bootstrap. The provider/exporter setup lives inside
     # the seam module so the tracing SDK keeps exactly one importer under app/
     # (AC1) -- which is also why this file names no SDK symbol, not even in a
@@ -109,6 +119,10 @@ async def lifespan(app: FastAPI):
                 await notion_mcp_client.stop()
             except Exception as e:
                 logger.error(f"Error during Notion Read service shutdown: {e}")
+
+        title_upgrader = getattr(app.state, "title_upgrader", None)
+        if title_upgrader is not None:
+            title_upgrader.shutdown()
 
         # Bounded flush + shutdown; a hung exporter cannot stall shutdown.
         shutdown_tracing(app)

@@ -83,3 +83,27 @@ def fallback_title(first_user_message: str, max_chars: int = DEFAULT_TITLE_MAX_C
     # Not covered by the written rules: a message made only of combining marks
     # would otherwise yield a title that is just an ellipsis.
     return head + ELLIPSIS if head else EMPTY_CONVERSATION_TITLE
+
+
+MODEL_EMPTY_SENTINEL = "(empty response)"
+# The spec's line breaks (U+000A, U+000D, U+0085, U+2028, U+2029), all folded to one for counting lines.
+_LINE_BREAKS_TO_NEWLINE = {ord(character): "\n" for character in "\r\u0085\u2028\u2029"}
+
+
+def validate_model_title(raw: str, max_chars: int = DEFAULT_TITLE_MAX_CHARS) -> str | None:
+    """Apply the model-output rule of the spec; ``None`` keeps the deterministic fallback.
+
+    Trim; reject the empty-output sentinel and more than one non-empty line;
+    normalize as for the fallback; reject an empty result or one longer than
+    ``max_chars``. A model title is never truncated.
+    """
+    validate_title_max_chars(max_chars)
+    trimmed = raw.strip()
+    if not trimmed or trimmed == MODEL_EMPTY_SENTINEL:
+        return None
+    if sum(1 for line in trimmed.translate(_LINE_BREAKS_TO_NEWLINE).split("\n") if line.strip()) > 1:
+        return None
+    title = normalize_title_text(trimmed)
+    if not title or len(title) > max_chars:
+        return None
+    return title

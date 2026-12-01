@@ -111,6 +111,29 @@ def _new_conversation_title(configuration: Any, first_user_message: str) -> str 
     return fallback_title(first_user_message, configuration.conversation_title_max_chars)
 
 
+async def _upgrade_title_after_commit(
+    request: Any, configuration: Any, *, tenant_id: Any, conversation_id: uuid.UUID, fallback: str | None,
+    first_message: str, provider_result: ProviderResult | None,
+) -> None:
+    """ORQ-44 Stage C: the best-effort title upgrade after a confirmed commit.
+
+    Raises nothing except ``CancelledError``; with no upgrader configured, the flag off or no
+    deterministic title, it does nothing and only Stage A behavior occurs.
+    """
+    try:
+        upgrader = getattr(getattr(getattr(request, "app", None), "state", None), "title_upgrader", None)
+        if upgrader is None or fallback is None or not configuration.conversation_title_enabled:
+            return
+        await upgrader.upgrade(
+            tenant_id=str(tenant_id), conversation_id=conversation_id, fallback=fallback, first_message=first_message,
+            chat_provider=provider_result.provider if provider_result is not None else None,
+            max_chars=configuration.conversation_title_max_chars)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.warning("chat.title_step_failed", extra={"event": "chat.title_step_failed", "conversation_id": str(conversation_id)})
+
+
 def _sse(event: str, data: str) -> str:
     # SSE format: event + one "data:" line per line of the payload + blank
     # line. split("\n") (not splitlines()) preserves an embedded blank line
@@ -419,6 +442,8 @@ async def chat(
     # T14: set at each terminal point; the write-site finally reads it.
     generation_outcome: str | None = None
     metrics_provider_result: ProviderResult | None = None
+    new_title: str | None = None  # ORQ-44 Stage C: the deterministic title persisted at creation
+    title_step_ready = False  # set only after the business transaction committed
     is_new_conversation = payload.conversation_id is None
     conversation_id = payload.conversation_id or uuid.uuid4()
     user_message_id: uuid.UUID | None = None
@@ -495,6 +520,8 @@ async def chat(
         async def event_generator() -> AsyncIterator[str]:
             generation_outcome: str | None = None
             metrics_provider_result: ProviderResult | None = None
+            new_title: str | None = None
+            title_step_ready = False
             logger.info(
                 "chat_streaming_start request_id=%s conversation_id=%s is_new=%s",
                 str(request_id),
@@ -538,10 +565,11 @@ async def chat(
                 async with db.begin():
                     # Conversation: create or validate (tenant-scoped)
                     if is_new_conversation:
+                        new_title = _new_conversation_title(configuration, payload.message)
                         conv = Conversation(
                             id=conversation_id,
                             tenant_id=tenant_id,
-                            title=_new_conversation_title(configuration, payload.message),
+                            title=new_title,
                         )
                         db.add(conv)
                         await db.flush()
@@ -629,6 +657,9 @@ async def chat(
                     except Exception:
                         pass
 
+                # ORQ-44 Stage C: the business transaction committed; the step runs after the stream closes.
+                title_step_ready = is_new_conversation and new_title is not None
+
                 # 3) Done
                 yield _sse_json(
                     "done",
@@ -713,6 +744,12 @@ async def chat(
                         )
                     except Exception:
                         pass
+                # ORQ-44 Stage C: only after a confirmed commit and with nothing in flight (a disconnect
+                # reaches this block as an exception, so the step is then abandoned).
+                if title_step_ready and original_exception is None:
+                    await _upgrade_title_after_commit(
+                        request, configuration, tenant_id=tenant_id, conversation_id=conversation_id,
+                        fallback=new_title, first_message=payload.message, provider_result=metrics_provider_result)
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 
@@ -723,10 +760,11 @@ async def chat(
         async with db.begin():
             # 1) Conversation: create or validate (tenant-scoped)
             if is_new_conversation:
+                new_title = _new_conversation_title(configuration, payload.message)
                 conv = Conversation(
                     id=conversation_id,
                     tenant_id=tenant_id,
-                    title=_new_conversation_title(configuration, payload.message),
+                    title=new_title,
                 )
                 db.add(conv)
                 await db.flush()
@@ -835,6 +873,7 @@ async def chat(
                 pass
 
         # commit OK (exit db.begin)
+        title_step_ready = is_new_conversation and new_title is not None  # ORQ-44 Stage C
         if cache_write_result is not None and _cache_admitted(chat_service, cache_scope, bypass_reason, configuration):
             await cache.set(
                 messages=_messages, result=cache_write_result, tenant_id=tenant_id,
@@ -982,3 +1021,9 @@ async def chat(
                 )
             except Exception:
                 pass
+        # ORQ-44 Stage C: after the request-metrics write and before the response is returned, only
+        # after a confirmed commit and with nothing in flight.
+        if title_step_ready and sys.exc_info()[1] is None:
+            await _upgrade_title_after_commit(
+                request, configuration, tenant_id=tenant_id, conversation_id=conversation_id, fallback=new_title,
+                first_message=payload.message, provider_result=metrics_provider_result)
