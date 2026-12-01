@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Callable
 
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -31,7 +32,8 @@ class SqlTitleWriter:
         return getattr(self._app.state, TITLE_SESSIONMAKER_KEY, None) or _get_sessionmaker_from_app(self._app)
 
     async def update_title(
-        self, *, tenant_id: str, conversation_id: uuid.UUID, fallback: str, title: str, timeout_s: float
+        self, *, tenant_id: str, conversation_id: uuid.UUID, fallback: str, title: str, timeout_s: float,
+        admitted: Callable[[], bool] | None = None,
     ) -> int:
         async with asyncio.timeout(timeout_s):
             async with self._maker()() as session:
@@ -40,6 +42,8 @@ class SqlTitleWriter:
                         await session.execute(
                             text("SELECT set_config('statement_timeout', :ms, true)"),
                             {"ms": str(max(1, int(timeout_s * 1000)))})
+                    if admitted is not None and not admitted():
+                        return 0  # expired or cancelled while waiting for a connection: the statement is never issued
                     result = await session.execute(
                         update(Conversation)
                         .where(Conversation.id == conversation_id, Conversation.tenant_id == tenant_id,

@@ -10,16 +10,18 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import threading
 import time
 import uuid
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.asyncio.session import AsyncSessionTransaction
 
 from app.core.domain.conversation_title_upgrade import TitleTarget, TitleUpgrader
+from app.models.conversation import Conversation
 from app.infra.db.conversation_titles import SqlTitleWriter
 from app.main import app
 from tests.api.conversation_title_support import TitleHarness, create_sqlite_schema, parse_sse
@@ -86,47 +88,86 @@ async def test_a_new_conversation_title_is_upgraded_after_the_commit(harness, in
     assert upgrader.counters["upgraded"] == 1
 
 
+IDS = {"request_id", "conversation_id", "user_message_id", "assistant_message_id"}
+UPGRADED = "Rotating AWS keys"
+# failure -> (title usage status, fixed error kind, titles the conversation may hold afterwards)
+FAILURES = {
+    "provider_error": ("error", "upstream", {MESSAGE}),
+    "invalid_output": ("error", "invalid_output", {MESSAGE}),
+    "empty_output": ("error", "invalid_output", {MESSAGE}),
+    "sentinel_output": ("error", "invalid_output", {MESSAGE}),
+    "timeout": ("timeout", "timeout", {MESSAGE}),
+    "database_error": ("success", None, {MESSAGE}),
+    "ambiguous_commit": ("success", None, {MESSAGE, UPGRADED}),  # the statement ran, then the outcome is unknown
+}
+
+
+def _plain(text):
+    """The stub provider prefixes its answers with a per-tenant digest; everything else is compared as is."""
+    return re.sub(r"\[stub:[0-9a-f]+\]", "[stub]", text) if isinstance(text, str) else text
+
+
+def _normalized(response, stream: bool):
+    """The client-visible response without ids: status, body values and the whole SSE sequence."""
+    if not stream:
+        return response.status_code, {k: _plain(v) for k, v in response.json().items() if k not in IDS}
+    frames = []
+    for event, data in parse_sse(response.text):
+        frames.append((event, {k: v for k, v in json.loads(data).items() if k not in IDS} if event == "done" else _plain(data)))
+    return response.status_code, frames
+
+
+async def _business_rows(harness: TitleHarness, tenant: str) -> dict:
+    """The committed business rows: messages, the chat usage event and the conversation row (title excluded)."""
+    return {
+        "messages": [(role, _plain(content)) for role, content in
+                     await harness.rows("SELECT role, content FROM messages WHERE tenant_id = :t ORDER BY role", t=tenant)],
+        "chat_usage": await harness.rows(
+            "SELECT provider, model_version, prompt_version, status, input_tokens, output_tokens, total_tokens, error_message "
+            "FROM usage_events WHERE message_id IN (SELECT id FROM messages WHERE tenant_id = :t)", t=tenant),
+        "conversations": await harness.rows("SELECT count(*) FROM conversations WHERE tenant_id = :t", t=tenant),
+    }
+
+
 @STREAM_MODES
-@pytest.mark.parametrize("failure", ["provider_error", "invalid_output", "timeout"])
-async def test_a_failing_step_changes_nothing_the_client_or_the_business_rows_can_see(harness, install, stream: bool, failure: str) -> None:
-    baseline = await _baseline(harness, stream)
+@pytest.mark.parametrize("failure", sorted(FAILURES))
+async def test_a_failing_step_changes_nothing_the_client_or_the_business_rows_can_see(harness, install, monkeypatch, stream: bool, failure: str) -> None:
+    previous = getattr(app.state, "title_upgrader", None)
+    app.state.title_upgrader = None  # the flag-off baseline: the same request without Stage C
+    baseline = await harness.chat(MESSAGE, tenant="tenant-baseline", stream=stream)
+    app.state.title_upgrader = previous
+
     from app.core.domain.provider_errors import ProviderError, ProviderErrorKind
     provider = {
         "provider_error": FakeProvider(error=ProviderError(kind=ProviderErrorKind.upstream, message="x", provider="bedrock")),
-        "invalid_output": FakeProvider("two\nlines"),
-        "timeout": FakeProvider(block=True),
-    }[failure]
+        "invalid_output": FakeProvider("two\nlines"), "empty_output": FakeProvider(""),
+        "sentinel_output": FakeProvider("(empty response)"), "timeout": FakeProvider(block=True),
+    }.get(failure, FakeProvider(UPGRADED))
+    original = SqlTitleWriter.update_title
+
+    async def database_error(self, **kwargs):
+        raise RuntimeError("database error")
+
+    async def ambiguous_commit(self, **kwargs):
+        await original(self, **kwargs)
+        raise RuntimeError("the commit outcome is unknown")
+    if failure == "database_error":
+        monkeypatch.setattr(SqlTitleWriter, "update_title", database_error)
+    if failure == "ambiguous_commit":
+        monkeypatch.setattr(SqlTitleWriter, "update_title", ambiguous_commit)
     install(provider, deadline_s=1.2)
     try:
-        response = await harness.chat(MESSAGE, tenant="tenant-b", stream=stream)
+        response = await harness.chat(MESSAGE, tenant=f"tenant-{failure}", stream=stream)
     finally:
         provider.release.set()
 
-    assert response.status_code == 200
-    assert _shape(response, stream) == baseline["shape"]  # same status, body keys and SSE sequence
-    assert await harness.rows("SELECT title FROM conversations WHERE tenant_id = 'tenant-b'") == [(MESSAGE,)]  # the fallback stays
-    assert await harness.rows("SELECT count(*) FROM messages WHERE tenant_id = 'tenant-b'") == [(2,)]
-    ((_, status, kind, *_),) = await title_usage(harness)
-    assert (status, kind) == {"provider_error": ("error", "upstream"), "invalid_output": ("error", "invalid_output"),
-                              "timeout": ("timeout", "timeout")}[failure]
-
-
-async def _baseline(harness: TitleHarness, stream: bool) -> dict:
-    """The same request with the step off: what the client sees without Stage C."""
-    previous = getattr(app.state, "title_upgrader", None)
-    app.state.title_upgrader = None
-    try:
-        response = await harness.chat(MESSAGE, tenant="tenant-baseline", stream=stream)
-    finally:
-        app.state.title_upgrader = previous
-    return {"shape": _shape(response, stream)}
-
-
-def _shape(response, stream: bool):
-    if stream:
-        return [event for event, _ in parse_sse(response.text)]
-    body = response.json()
-    return sorted(body)
+    assert _normalized(response, stream) == _normalized(baseline, stream)  # same status, body values and SSE sequence
+    assert await _business_rows(harness, f"tenant-{failure}") == await _business_rows(harness, "tenant-baseline")
+    status, kind, allowed = FAILURES[failure]
+    ((title,),) = await harness.rows("SELECT title FROM conversations WHERE tenant_id = :t", t=f"tenant-{failure}")
+    assert title in allowed  # the fallback or the fully upgraded value, never partial
+    ((_, usage_status, usage_kind, *_),) = await title_usage(harness)
+    assert (usage_status, usage_kind) == (status, kind)
 
 
 async def test_the_step_does_nothing_with_the_flag_off_for_an_existing_conversation_or_another_provider(harness, install) -> None:
@@ -388,13 +429,15 @@ async def test_cancelling_the_non_streaming_handler_abandons_the_step_and_keeps_
 
 
 async def test_a_statement_admitted_before_the_disconnect_still_commits_and_nothing_else_changes(harness, install, monkeypatch) -> None:
-    original, started = SqlTitleWriter.update_title, asyncio.Event()
+    started = asyncio.Event()
+    original_execute = AsyncSession.execute
 
-    async def delayed(self, **kwargs) -> int:
-        started.set()
-        await asyncio.sleep(0.4)  # a delayed statement
-        return await original(self, **kwargs)
-    monkeypatch.setattr(SqlTitleWriter, "update_title", delayed)
+    async def slow_update(self, statement, *args, **kwargs):
+        if str(statement).lstrip().upper().startswith("UPDATE"):  # the statement was issued: it is delayed in flight
+            started.set()
+            await asyncio.sleep(0.4)
+        return await original_execute(self, statement, *args, **kwargs)
+    monkeypatch.setattr(AsyncSession, "execute", slow_update)
     wire, upgrader = Wire(), install(FakeProvider("Rotating AWS keys"), deadline_s=3.0)
     task = wire.start()
     await asyncio.wait_for(started.wait(), 3)
@@ -407,6 +450,17 @@ async def test_a_statement_admitted_before_the_disconnect_still_commits_and_noth
     assert upgrader.inflight == 0
     assert await titles(harness) == [("tenant-a", "Rotating AWS keys")]  # an admitted statement may still commit: never partial
     assert await harness.rows("SELECT count(*) FROM messages") == [(2,)]
+
+
+async def test_a_statement_that_is_no_longer_admitted_after_the_connection_wait_is_never_issued(harness, install) -> None:
+    install(FakeProvider())
+    mine = uuid.UUID(await harness.add_conversation("tenant-a", "fallback title"))
+    writer = SqlTitleWriter(app)
+    assert await writer.update_title(tenant_id="tenant-a", conversation_id=mine, fallback="fallback title", title="X",
+                                     timeout_s=2, admitted=lambda: False) == 0  # cancelled or expired while waiting for a connection
+    assert await titles(harness) == [("tenant-a", "fallback title")]
+    assert await writer.update_title(tenant_id="tenant-a", conversation_id=mine, fallback="fallback title", title="X",
+                                     timeout_s=2, admitted=lambda: True) == 1
 
 
 async def test_a_cancellation_while_the_business_commit_is_pending_never_starts_the_step(harness, install, monkeypatch) -> None:
@@ -430,3 +484,22 @@ async def test_a_cancellation_while_the_business_commit_is_pending_never_starts_
     await asyncio.sleep(0.2)
     assert provider.calls == [] and await title_usage(harness) == []  # no upgrade without a confirmed commit
     assert await harness.rows("SELECT title FROM conversations") in ([], [(MESSAGE,)])  # rolled back, or committed with the fallback
+
+
+async def test_a_non_streaming_commit_that_fails_after_the_provider_result_never_starts_the_step(harness, install, monkeypatch) -> None:
+    """The business commit fails after the chat's provider result exists: a rolled-back conversation is never upgraded."""
+    original = AsyncSessionTransaction.__aexit__
+
+    async def failing_commit(self, type_, value, traceback):
+        flushed = list(self.session.sync_session.identity_map.values()) if type_ is None else []
+        if type_ is None and any(isinstance(item, Conversation) for item in flushed):  # the business commit only
+            await original(self, RuntimeError, RuntimeError("commit failed"), None)  # roll back
+            raise RuntimeError("commit failed")
+        return await original(self, type_, value, traceback)
+    provider = FakeProvider("Rotating AWS keys")
+    install(provider)
+    monkeypatch.setattr(AsyncSessionTransaction, "__aexit__", failing_commit)
+    response = await harness.chat(MESSAGE, tenant="tenant-z")
+    monkeypatch.setattr(AsyncSessionTransaction, "__aexit__", original)
+    assert response.status_code in (200, 500) and provider.calls == []
+    assert await harness.rows("SELECT count(*) FROM conversations WHERE tenant_id = 'tenant-z'") == [(0,)]

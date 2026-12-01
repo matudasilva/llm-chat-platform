@@ -873,12 +873,13 @@ async def chat(
                 pass
 
         # commit OK (exit db.begin)
-        title_step_ready = is_new_conversation and new_title is not None  # ORQ-44 Stage C
         if cache_write_result is not None and _cache_admitted(chat_service, cache_scope, bypass_reason, configuration):
             await cache.set(
                 messages=_messages, result=cache_write_result, tenant_id=tenant_id,
                 configuration=configuration,
             )
+        # ORQ-44 Stage C: only when the committed turn is answered normally (an error response never starts the step).
+        title_step_ready = is_new_conversation and new_title is not None
 
         return ChatResponse(
             request_id=request_id,

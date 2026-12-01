@@ -49,8 +49,10 @@ class TitleWriter(Protocol):
     """The two database operations of the step; each is bounded by ``timeout_s`` (checkout included)."""
 
     async def update_title(
-        self, *, tenant_id: str, conversation_id: uuid.UUID, fallback: str, title: str, timeout_s: float
+        self, *, tenant_id: str, conversation_id: uuid.UUID, fallback: str, title: str, timeout_s: float,
+        admitted: Callable[[], bool] | None = None,
     ) -> int: ...
+
 
     async def record_usage(
         self, *, request_id: uuid.UUID, provider: str, model_version: str, status: str, latency_ms: int,
@@ -135,6 +137,7 @@ class TitleUpgrader:
         self._slots = _Slots(max_inflight)
         self._executor = executor or ThreadPoolExecutor(max_workers=max_inflight, thread_name_prefix="title-task")
         self.counters: Counter[str] = Counter()
+        self._tasks: set[asyncio.Task[str]] = set()  # strong references: the loop keeps tasks only weakly
 
     @property
     def inflight(self) -> int:
@@ -224,6 +227,8 @@ class TitleUpgrader:
         task = asyncio.create_task(self._persist(
             hold, admission, deadline, tenant_id, conversation_id, fallback, new_title, result,
             status, error_kind, latency_ms, request_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
         task.add_done_callback(_consume)
         done, _ = await asyncio.wait({task}, timeout=max(deadline + GRACE_S - clock(), 0.0))
         if not done:
@@ -245,7 +250,8 @@ class TitleUpgrader:
                     try:
                         rows = await self._writer.update_title(
                             tenant_id=tenant_id, conversation_id=conversation_id, fallback=fallback, title=title,
-                            timeout_s=max(deadline - clock(), 0.001))
+                            timeout_s=max(deadline - clock(), 0.001),
+                            admitted=lambda: admission.open and clock() < deadline)
                         outcome = "upgraded" if rows == 1 else "not_applied"
                     except Exception:
                         outcome = "failed:write"
