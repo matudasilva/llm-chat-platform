@@ -899,7 +899,7 @@ have no row-level security: the tenant predicate is the control. One deadline (3
 wait is at most 2.0 s) covers the call, the write and the usage record; after it the step waits
 at most one more second for its database task.
 
-**Telemetry.** Each attempted call is a best-effort `UsageEvent` (`prompt_version`
+**Telemetry.** Each attempted call is a best-effort `UsageEvent` written only while admission is open (after a cancellation or the deadline it is not written and the loss is counted in `usage_lost`; a call cancelled in flight is counted the same way, with no estimated tokens or cost) (`prompt_version`
 `conversation-title-v1`, its own request id, no message id) holding only provider, model version,
 status, latency, token counts and a fixed error kind. No code path logs or stores provider text,
 extracts, prompts or titles beyond the title itself.
