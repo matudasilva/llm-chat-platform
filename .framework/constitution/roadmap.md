@@ -904,6 +904,8 @@ CO2e) this phase depends on.
   - Configuration of `DATABASE_URL_OPS` as a managed secret (without it the history read fails and degrades to empty memory).
   - Activation of `CONVERSATION_HISTORY_ENABLED`.
   - End-to-end conversation continuity validation in Cloud Run.
+- **Usage-events audit endpoint is not tenant-scoped (pre-existing).** `GET /usage-events` lists events across tenants: the `usage_events` table has no tenant column, and the staging key is the only gate. Found during ORQ-44 smoke testing (2026-12-02). Decide the tenant model for audit reads before any exposure beyond staging.
+- **Redis cache write errors in Cloud Run logs (pre-existing).** `chat_response_cache.set` logs a connection traceback when Redis is unreachable from the service; chat requests still succeed. Verify the Redis endpoint and credentials for the service.
 - **Secure frontend deployment and end-user authentication.** Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
 
 ## Open decisions
