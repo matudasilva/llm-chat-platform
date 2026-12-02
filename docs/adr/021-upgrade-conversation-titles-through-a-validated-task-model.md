@@ -1,7 +1,7 @@
 # ADR-021: Upgrade Conversation Titles Through a Validated Task Model After Commit
 
 **Date:** 2026-12-01
-**Status:** Accepted (implemented dark: the Task Model is not enabled in any environment by this decision)
+**Status:** Accepted. Enabled on 2026-12-02 in the Cloud Run service `llm-chat-platform` (`us-central1`; ADR-005 documents it as staging) through `TASK_MODEL_ID` and the catalog entry with the approved stamp. The frontend runs locally.
 **Reference ORQ:** ORQ-44
 **Related decisions:** ADR-006, ADR-014, ADR-015, ADR-016, ADR-017, ADR-019 and ADR-020
 
