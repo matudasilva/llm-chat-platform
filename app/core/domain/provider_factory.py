@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
@@ -118,14 +119,37 @@ def build_provider_resolver(_settings=None) -> ProviderResolver:
     return _resolve
 
 
+# ORQ-44 Stage C: the request shape the title contract was validated and costed for. Each adapter
+# layer declares one opaque profile; the title service only compares it. A payload test pins this
+# string together with the exact request key set, so neither can change alone. Vertex and the stub
+# declare none, so they can never be eligible for titles.
+BEDROCK_TITLE_PROFILE = "converse;standard-tier;text-only"
+
+
+def title_adapter_profile(provider: str) -> str | None:
+    return {"bedrock": BEDROCK_TITLE_PROFILE}.get(provider)
+
+
+def _manual_bedrock_config(cfg, model: str, location: str) -> BedrockProviderConfig:
+    return BedrockProviderConfig(
+        region=location, model=model, prompt_version=cfg.bedrock_prompt_version,
+        timeout_s=cfg.provider_timeout_s, max_attempts=cfg.bedrock_max_attempts,
+        backoff_base_ms=cfg.bedrock_backoff_base_ms, backoff_max_ms=cfg.bedrock_backoff_max_ms,
+        aws_access_key_id=cfg.aws_access_key_id, aws_secret_access_key=cfg.aws_secret_access_key,
+        aws_session_token=cfg.aws_session_token,
+    )
+
+
 def build_manual_provider_resolver(
     cfg, *, provider: str, model: str, location: str, output_cap: int,
-    vertex_enabled: bool = False,
+    vertex_enabled: bool = False, runtime_client=None,
 ) -> ProviderResolver:
     """Compose one admitted catalog selection without cross-provider fallback.
 
     The caller owns catalog eligibility. The selected provider receives a
     request capped at output_cap; Vertex also enforces it in its adapter.
+    ``runtime_client`` (Bedrock only) is an already built SDK client shared by
+    the caller, which the adapter uses without closing it.
     """
     if provider not in {"bedrock", "vertex"}:
         raise ValueError("Unsupported manual provider")
@@ -135,6 +159,8 @@ def build_manual_provider_resolver(
         raise ValueError("Manual output cap must be a positive integer")
     if provider == "vertex" and vertex_enabled is not True:
         raise ValueError("Manual Vertex selection is disabled")
+    if runtime_client is not None and provider != "bedrock":
+        raise ValueError("A shared runtime client is only supported for Bedrock")
 
     decision = RoutingDecision(
         provider=provider, model=model, model_tier="balanced",
@@ -150,13 +176,9 @@ def build_manual_provider_resolver(
                 backoff_base_ms=cfg.vertex_backoff_base_ms, backoff_max_ms=cfg.vertex_backoff_max_ms,
             ))
         else:
-            selected = BedrockProvider(BedrockProviderConfig(
-                region=location, model=model, prompt_version=cfg.bedrock_prompt_version,
-                timeout_s=cfg.provider_timeout_s, max_attempts=cfg.bedrock_max_attempts,
-                backoff_base_ms=cfg.bedrock_backoff_base_ms, backoff_max_ms=cfg.bedrock_backoff_max_ms,
-                aws_access_key_id=cfg.aws_access_key_id, aws_secret_access_key=cfg.aws_secret_access_key,
-                aws_session_token=cfg.aws_session_token,
-            ))
+            # The chat path passes nothing extra; only the title path shares a client.
+            shared = {} if runtime_client is None else {"runtime_client": runtime_client}
+            selected = BedrockProvider(_manual_bedrock_config(cfg, model, location), **shared)
         try:
             _log_routing_decision(context=context, decision=decision)
         except Exception:
@@ -165,6 +187,22 @@ def build_manual_provider_resolver(
                                 evidence=RoutingEvidence(decision, fallback_known=True))
 
     return _resolve
+
+
+def build_title_runtime_client(cfg, *, provider: str, model: str, location: str):
+    """Build the one shared SDK client of the title path, once at startup, through the adapter's own construction."""
+    if provider != "bedrock":
+        raise ValueError("Only Bedrock can serve the title contract")
+    return BedrockProvider(_manual_bedrock_config(cfg, model, location))._build_client()
+
+
+def build_title_provider(cfg, *, provider: str, model: str, location: str, output_cap: int, runtime_client) -> ProviderPort:
+    """One provider for one title job, built through the manual resolver (no fallback, output capped)."""
+    resolver = build_manual_provider_resolver(
+        cfg, provider=provider, model=model, location=location, output_cap=output_cap, runtime_client=runtime_client)
+    context = RoutingContext(request_id=uuid.uuid4(), stream=False, message_length=0, estimated_tokens=0,
+                             primary_provider_available=True)
+    return resolver(context).provider
 
 
 def build_provider_for_decision(cfg, decision: RoutingDecision, *, evidence: RoutingEvidence | None = None) -> ProviderPort:

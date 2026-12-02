@@ -10,8 +10,19 @@ existing diagram.
 | architecture | framework | `architecture.svg` | generado | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
 | structural | producto | `structural.svg` | manual | 2026-11-29 | no | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
 | deployment | producto | `deployment.svg` | manual | 2026-11-29 | no | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
-| behavior | producto | `behavior.svg` | manual | 2026-11-29 | no | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
-| erd | producto | `erd.svg` | manual | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
+| behavior | producto | `behavior.svg` | manual | 2026-11-30 | no | `sha256:5f11f693dc902cfdb8bb272423223603656f5aa2d86b962d8d8ed9bd67e1ff58` |
+| erd | producto | `erd.svg` | manual | 2026-11-30 | no | `sha256:5f11f693dc902cfdb8bb272423223603656f5aa2d86b962d8d8ed9bd67e1ff58` |
+
+## ORQ-44 Stage A refresh (2026-11-30)
+
+`erd.svg` now shows `Conversation.title` (nullable, written once at creation by the deterministic
+title service, no schema change) and `behavior.svg` carries ORQ-44 as an in-progress roadmap item.
+Both were refreshed with `fw_manage_diagram_refresh.py` `prepare` and `adopt`. `structural.svg` and
+`deployment.svg` were reviewed against Stage A and need no content change: the title service is a
+provider-agnostic domain module inside the layers `structural.svg` already draws, and no deployed
+component was added. They keep the pending signal that the roadmap edit of the same ORQ raised, as
+do `context.svg` and `architecture.svg`, which are unchanged. The `chat-request-flow-v2.svg` persist
+step (`Conversation · Message`) remains accurate.
 
 ## ORQ-42 validation signal (2026-11-18)
 

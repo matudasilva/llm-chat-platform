@@ -17,6 +17,7 @@ class ConversationListRow:
     created_at: object
     updated_at: object
     message_count: int
+    title: str | None = None
 
 
 class ConversationQueryService:
@@ -91,6 +92,7 @@ class ConversationQueryService:
                 Conversation.id.label("conversation_id"),
                 Conversation.created_at,
                 Conversation.updated_at,
+                Conversation.title,
                 func.count(Message.id).label("message_count"),
             )
             .select_from(Conversation)
@@ -110,6 +112,7 @@ class ConversationQueryService:
                 created_at=r.created_at,
                 updated_at=r.updated_at,
                 message_count=int(r.message_count or 0),
+                title=r.title,
             )
             for r in rows
         ]

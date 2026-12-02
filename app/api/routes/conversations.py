@@ -46,6 +46,7 @@ async def list_conversations(
         items=[
             ConversationListItemOut(
                 conversation_id=r.conversation_id,
+                title=r.title,
                 created_at=r.created_at,
                 updated_at=r.updated_at,
                 message_count=r.message_count,
@@ -73,6 +74,7 @@ async def get_conversation_detail(
 
     return ConversationDetailOut(
         id=convo.id,
+        title=convo.title,
         created_at=convo.created_at,
         updated_at=convo.updated_at,
         messages=[

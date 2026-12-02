@@ -1,9 +1,16 @@
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 import json
+import math
 import os
+import re
 from typing import Annotated, Any
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+
+from app.core.domain.conversation_title import DEFAULT_TITLE_MAX_CHARS, validate_title_max_chars
+
+# The primary engine keeps SQLAlchemy's defaults (pool 5 plus overflow 10); title work may hold at most half.
+_PRIMARY_POOL_CAPACITY = 15
 
 
 class TokenRates(BaseModel):
@@ -230,6 +237,26 @@ class Settings(BaseSettings):
     conversation_history_enabled: bool = False
     conversation_history_timeout_s: float = 5.0
 
+    # ORQ-44 Stage A (T3): deterministic conversation titles. Off by default so
+    # no deployment starts writing a title merely by updating. The title is
+    # derived from the first user message and persisted in the same business
+    # transaction that creates the conversation; no model is involved. The
+    # bound shares one definition with the title service (valid 20..255, the
+    # size of `conversations.title`), so an invalid value fails at startup.
+    conversation_title_enabled: bool = False
+    conversation_title_max_chars: int = DEFAULT_TITLE_MAX_CHARS
+
+    # ORQ-44 Stage C: the Task Model that may upgrade the deterministic title after
+    # the business commit. Empty leaves only the deterministic title (Stage A). The
+    # id must name an enabled catalog entry with the `task` role whose recorded
+    # `title_contract` equals the contract computed in code; the extract, output cap
+    # and deadline are title-specific and never above what was evaluated and approved.
+    task_model_id: str = ""
+    task_model_max_inflight: int = 4
+    conversation_title_extract_chars: int = 500
+    conversation_title_output_tokens: int = 32
+    conversation_title_deadline_s: float = 3.0
+
     # ORQ-37 T12 (Gate B1): bounds the history read **in SQL**, upstream of the
     # assembler's own message/char caps. Today `list_messages_for_conversation`
     # carries no `LIMIT` at all, so an arbitrarily long conversation is fetched
@@ -417,6 +444,47 @@ class Settings(BaseSettings):
     def validate_conversation_history_max_rows(cls, value: int) -> int:
         if value <= 0:
             raise ValueError("conversation_history_max_rows must be > 0")
+        return value
+
+    @field_validator("conversation_title_max_chars")
+    @classmethod
+    def validate_conversation_title_max_chars(cls, value: int) -> int:
+        return validate_title_max_chars(value)
+
+    @field_validator("task_model_id")
+    @classmethod
+    def validate_task_model_id(cls, value: str) -> str:
+        if value and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", value):
+            raise ValueError("task_model_id must be empty or a catalog id")
+        return value
+
+    @field_validator("task_model_max_inflight")
+    @classmethod
+    def validate_task_model_max_inflight(cls, value: int) -> int:
+        # At most half of the primary pool capacity (pool 5 plus overflow 10 by default).
+        if isinstance(value, bool) or not 1 <= value <= 32 or value > _PRIMARY_POOL_CAPACITY // 2:
+            raise ValueError(f"task_model_max_inflight must be between 1 and {_PRIMARY_POOL_CAPACITY // 2}")
+        return value
+
+    @field_validator("conversation_title_extract_chars")
+    @classmethod
+    def validate_conversation_title_extract_chars(cls, value: int) -> int:
+        if isinstance(value, bool) or not 100 <= value <= 500:
+            raise ValueError("conversation_title_extract_chars must be between 100 and 500")
+        return value
+
+    @field_validator("conversation_title_output_tokens")
+    @classmethod
+    def validate_conversation_title_output_tokens(cls, value: int) -> int:
+        if isinstance(value, bool) or not 8 <= value <= 32:
+            raise ValueError("conversation_title_output_tokens must be between 8 and 32")
+        return value
+
+    @field_validator("conversation_title_deadline_s")
+    @classmethod
+    def validate_conversation_title_deadline_s(cls, value: float) -> float:
+        if isinstance(value, bool) or not math.isfinite(value) or not 2.0 <= value <= 10.0:
+            raise ValueError("conversation_title_deadline_s must be between 2.0 and 10.0")
         return value
 
     @field_validator("conversation_history_timeout_s")

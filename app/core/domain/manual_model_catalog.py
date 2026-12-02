@@ -39,6 +39,10 @@ _VERTEX_LOCATIONS = frozenset({
 _BEDROCK_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+\Z")
 _MAX_OUTPUT_TOKENS = 65536
 _FIELDS = frozenset({"id", "enabled", "display_name", "description", "provider", "model", "location", "max_output_tokens"})
+# ORQ-44 D8: optional attributes; an entry without them behaves exactly as before (a chat entry, no title eligibility).
+_OPTIONAL_FIELDS = frozenset({"supported_roles", "title_contract"})
+_ROLES = ("chat", "task")
+_TITLE_CONTRACT = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def _safe_display(value: object, *, maximum: int, allow_empty: bool = False) -> bool:
@@ -61,6 +65,9 @@ class ManualModelEntry:
     model: str
     location: str
     max_output_tokens: int
+    # Capability (what the entry may serve) and the recorded eligibility stamp for title generation.
+    supported_roles: tuple[str, ...] = ("chat",)
+    title_contract: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,13 +82,19 @@ class ManualModelCatalog:
     entries: tuple[ManualModelEntry, ...] = ()
 
     def resolve(self, model_id: str) -> ManualModelEntry | None:
-        """Return only selectable entries; disabled and unknown IDs are equivalent."""
-        return next((entry for entry in self.entries if entry.id == model_id and entry.enabled), None)
+        """Return only selectable chat entries; disabled, task-only and unknown IDs are equivalent."""
+        return next((entry for entry in self.entries
+                     if entry.id == model_id and entry.enabled and "chat" in entry.supported_roles), None)
+
+    def resolve_task(self, model_id: str) -> ManualModelEntry | None:
+        """Return the enabled entry that may serve the `task` role; the allowlist and gates were applied at parse time."""
+        return next((entry for entry in self.entries
+                     if entry.id == model_id and entry.enabled and "task" in entry.supported_roles), None)
 
     def display(self) -> tuple[ManualModelDisplay, ...]:
         return tuple(
             ManualModelDisplay(entry.id, entry.display_name, entry.description)
-            for entry in self.entries if entry.enabled
+            for entry in self.entries if entry.enabled and "chat" in entry.supported_roles
         )
 
 
@@ -113,7 +126,7 @@ def parse_manual_model_catalog(
     entries: list[ManualModelEntry] = []
     seen: set[str] = set()
     for item in data:
-        if not isinstance(item, dict) or item.keys() != _FIELDS:
+        if not isinstance(item, dict) or not _FIELDS <= item.keys() <= _FIELDS | _OPTIONAL_FIELDS:
             raise ValueError("manual model catalog entry has invalid fields")
         model_id, enabled = item["id"], item["enabled"]
         name, description = item["display_name"], item["description"]
@@ -129,8 +142,15 @@ def parse_manual_model_catalog(
             raise ValueError("manual model catalog has an unapproved provider, model or location")
         if type(cap) is not int or not 1 <= cap <= _MAX_OUTPUT_TOKENS:
             raise ValueError("manual model catalog has an invalid output cap")
+        roles = item.get("supported_roles", ["chat"])
+        if (not isinstance(roles, list) or not roles or len(set(map(str, roles))) != len(roles)
+                or any(not isinstance(role, str) or role not in _ROLES for role in roles)):
+            raise ValueError("manual model catalog has invalid supported roles")
+        stamp = item.get("title_contract")
+        if stamp is not None and (not isinstance(stamp, str) or not _TITLE_CONTRACT.fullmatch(stamp) or "task" not in roles):
+            raise ValueError("manual model catalog has an invalid title contract")
         seen.add(model_id)
-        entries.append(ManualModelEntry(model_id, enabled, name, description, provider, model, location, cap))
+        entries.append(ManualModelEntry(model_id, enabled, name, description, provider, model, location, cap, tuple(roles), stamp))
     return ManualModelCatalog(tuple(entries))
 
 
@@ -145,6 +165,13 @@ class FrozenSettings:
             return self._values[name]
         except KeyError as exc:
             raise AttributeError(name) from exc
+
+    def replace(self, **changes: Any) -> "FrozenSettings":
+        """A new snapshot with the given values replaced (the original is never mutated)."""
+        unknown = set(changes) - set(self._values)
+        if unknown:
+            raise AttributeError(sorted(unknown)[0])
+        return FrozenSettings(MappingProxyType({**self._values, **changes}))
 
 
 def _freeze(value: Any) -> Any:

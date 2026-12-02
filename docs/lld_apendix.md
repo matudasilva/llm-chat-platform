@@ -2538,4 +2538,100 @@ through a mock HTTP transport and fake token provider, including context and
 usage finalization. These tests make no paid calls and do not establish live
 model eligibility, account access, capacity, quality or price.
 
+## Appendix AP — ORQ-44 Stage A deterministic conversation titles (2026-11-30)
+
+Stage A persists a deterministic title with each new conversation (§15.11). The title service is a
+pure standard-library function; the routes only call it where they already construct the
+`Conversation`, inside the existing transaction of both `/chat` paths. No model, executor, queue,
+extra transaction, endpoint, schema change, dependency or provider logic was added, and
+`CONVERSATION_TITLE_ENABLED` is `false` by default.
+
+Evidence:
+
+* Title rules: 39 tests (`tests/core/test_conversation_title.py`), including boundaries,
+  supplementary characters and a seeded property test; six deliberate mutations of the rules were
+  each caught.
+* Settings: 18 tests cover the defaults, environment parsing and the 20 to 255 bound at startup.
+* Routes: 14 tests drive the real `/chat` (streaming and non-streaming) and `/conversations`
+  routes through a real SQLAlchemy session on SQLite: persistence, the configured bound, rollback
+  after an injected database failure, continuation and legacy rows never gaining a title, the
+  flag-off baseline (same SSE sequence, `done` keys and usage events), two-tenant isolation and
+  the absence of any rename endpoint.
+* PostgreSQL: 10 tests, executed and not skipped, against `pgvector/pgvector:pg16` (PostgreSQL
+  16.14) migrated to Alembic head `e4b7f21c9a06`, where `conversations.title` is
+  `character varying(255)`. They cover persistence in a real transaction, a 255-character title of
+  supplementary characters read back unchanged, the column boundary (255 accepted, 256 rejected),
+  rollback after a trigger-injected failure in both modes, and two-tenant isolation. The CI
+  workflows do not run `postgres`-marked tests, so this evidence is local.
+* Whole backend tree, hermetic: 2,324 passed, 340 skipped.
+* Frontend (`llm-chat-platform-web`): the sidebar shows the title in place of the message count
+  and keeps the short id; a null, empty, whitespace-only or absent title keeps the previous label;
+  110 tests pass (98 before), with lint and type checks clean.
+* Manual local run: against a local PostgreSQL, with the stub provider and with the real chat
+  providers, the sidebar showed each conversation's title, equal to its first message by design.
+
+Not established: any deployment, a CI database job, a browser-rendered visual check by the agent,
+and any model-generated title (that is Stage C, Appendix AQ).
+
+## Appendix AQ — ORQ-44 Stage C conversation title upgrade (2026-12-01)
+
+Stage C adds one best-effort step after the business commit that asks one eligible catalog model for
+a title and replaces the deterministic one with a single conditional `UPDATE` (§15.12, ADR-021). It
+is **implemented dark**: no catalog entry, `TASK_MODEL_ID`, credential permission or deployment was
+added, so nothing in any environment changes until the operator separately enables it.
+
+What changed in the code: catalog roles and the `title_contract` stamp in
+`manual_model_catalog.py` (entries without the attributes behave as before); the provider-neutral
+contract and stamp in `conversation_title_contract.py`; the step in `conversation_title_upgrade.py`
+(slots standing for every started operation, a private event loop in a dedicated executor, one
+deadline, a write task independent of the request's cancellation); startup resolution in
+`title_model_factory.py`; the SQL writer in `app/infra/db/conversation_titles.py`; one additive
+optional `runtime_client` argument and the adapter profile in `provider_factory.py`; the model-output
+rule in `conversation_title.py`; five settings; two call sites in `chat.py` and the lifespan
+wiring. No adapter, schema, migration, endpoint, SSE event or dependency changed.
+
+Evidence (no paid call, no provider contacted):
+
+* New tests: 145 (40 contract, output rule and catalog; 40 factory, adapter payload and settings;
+  24 step; 4 boundaries; 26 routes on SQLite; 11 on PostgreSQL). Whole backend tree, hermetic:
+  2,466 passed, 351 skipped (previously 2,332 and 340); with real PostgreSQL enabled: 2,509 passed,
+  308 skipped, the remaining skips needing `CHAT_OPS_*` credentials of other work.
+* Eligibility: every element of the contract (provider, model, location, adapter profile,
+  prompt text, extract length, output cap lower and higher, temperature) changes the stamp; an
+  entry with the `task` role but no valid stamp, a stamp copied to another entry, a disabled entry,
+  a Vertex entry, a flag off or an unresolved id never builds a client and never calls a provider;
+  task-only ids are invisible to chat selection and `/models`.
+* Cost and attempts: a retryable provider error produces exactly one `converse` call (the adapter
+  would otherwise retry); the request carries the v5 text, the first user message cut at 500
+  characters, temperature 0.0 and `maxTokens` 32; the Bedrock payload test pins the adapter profile
+  together with the exact request key set.
+* Resources: a slot is not released when an awaiting wrapper is cancelled (the job's thread keeps
+  running), the database task survives the cancellation of the request, the step stops waiting at
+  deadline plus grace, and a blocking job does not stall the main event loop.
+* Routes, both modes: the title is upgraded after the commit; `done` was already delivered when the
+  provider is called and nothing follows it; a disconnect after `done` abandons the step and the
+  fallback stays; in non-streaming a disconnect does not cancel it; failures keep the deterministic
+  title with the same status, body and SSE sequence; a failed chat never starts the step.
+* PostgreSQL, executed and not skipped, against `pgvector/pgvector:pg16` with the production pool
+  defaults (5 plus 10): the statement is bound to tenant, id and fallback and leaves `updated_at`
+  untouched; concurrent conversations are each upgraded; `statement_timeout` is set from the
+  remaining deadline and the connection returns to the pool; cancelling the request during the
+  `UPDATE` neither cuts it nor frees the slot early; and the shared-pool test holds four title
+  statements on row locks (the in-flight limit) while eleven concurrent chat-like transactions and a
+  real `/chat` request commit (capacity 15). The request-metrics row exists when the title provider is
+  called, `total_latency_ms` excludes the title delay and every other metrics field equals the
+  flag-off value; the step still runs when the metrics write fails; competing updates change a
+  conversation exactly once; and a maximum-length title of supplementary characters round-trips.
+* Mutation check: 20 deliberate defects in the production code (predicates, `updated_at`,
+  `statement_timeout`, slot accounting, shielding, the provider-match gate, input and cap handling,
+  the stamp elements, the roles filter, the attempt limit, the timeout bound, the commit flag) were
+  caught by a failing or never-ending test, except two variants of the guard on the commit flag,
+  which are equivalent because a failed chat has no provider result and the provider-match gate
+  also stops it.
+
+Not established: any live Bedrock call from this code path (the validation of the model and prompt
+is the separate T7b record), any deployment or enablement, a CI database job (CI does not run
+`postgres`-marked tests, so the PostgreSQL evidence is local), the permission of the application role
+to invoke the model, and the sidebar showing an upgraded title in a browser.
+
 **End of appendix — complements the live LLD document**

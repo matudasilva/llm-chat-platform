@@ -1,6 +1,6 @@
 <svg width="1000" height="880" viewBox="0 0 1000 880" xmlns="http://www.w3.org/2000/svg" role="img">
 <title>Streaming and fallback sequence — LLM Chat Platform</title>
-<desc>Sequence for POST /chat with stream=true after optional RAG retrieval has completed and its session has closed. It covers fallback before the first token, primary success, and terminal error after partial emission. Persistence remains one transaction after provider completion.</desc>
+<desc>Sequence for POST /chat with stream=true after optional RAG retrieval has completed and its session has closed. It covers fallback before the first token, primary success, and terminal error after partial emission. Persistence remains one transaction after provider completion. With the optional Stage C title upgrade on, the step runs after done and the request-metrics write; a client disconnect then abandons it and the deterministic title stays.</desc>
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="arrowg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#0F6E56" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -56,6 +56,8 @@
 <text x="645" y="510" text-anchor="middle" font-family="sans-serif" font-size="9.5" fill="#2C2C2A">persist messages and usage — one transaction, after the provider completes</text>
 <line x1="392" y1="544" x2="82" y2="544" stroke="#5F5E5A" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#arrow)"/>
 <text x="237" y="538" text-anchor="middle" font-family="sans-serif" font-size="9.5" fill="#2C2C2A">event: done (structured sources)</text>
+<g><rect x="430" y="524" width="520" height="26" rx="6" fill="#F1EFE8" stroke="#8A8880" stroke-width="0.6" stroke-dasharray="4 3"/>
+<text x="690" y="541" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#5F5E5A">after done: optional title upgrade (Stage C, off by default) · one UPDATE of title · a disconnect abandons it</text></g>
 
 <g><rect x="40" y="574" width="930" height="140" rx="8" fill="none" stroke="#993C1D" stroke-width="1" stroke-dasharray="5 4"/>
 <rect x="40" y="574" width="286" height="20" rx="4" fill="#FAECE7"/>
