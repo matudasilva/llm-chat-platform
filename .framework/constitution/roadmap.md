@@ -895,6 +895,10 @@ Fits as an extension, not a rewrite; each piece maps to an existing component.
 Transversal multitenancy enables the per-tenant accounting (tokens, cost, energy,
 CO2e) this phase depends on.
 
+## Independent roadmap items (registered 2026-12-02)
+
+- **Secure frontend deployment and end-user authentication.** Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
+
 ## Open decisions
 
 - Energy/CO2e estimation methodology per request.
