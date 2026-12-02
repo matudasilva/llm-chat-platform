@@ -898,7 +898,12 @@ CO2e) this phase depends on.
 ## Independent roadmap items (registered 2026-12-02)
 
 - **Verify Neon connection limit against the Cloud Run scale.** The backend scales to 3 instances with a pool of 15 connections each (up to 45). Confirm the Neon plan's connection limit and adjust scale or pool if needed. Registered from ORQ-44 (2026-12-02); not checked from here (no Neon console access).
-- **Verify current Amazon Nova Micro rates against the P5 contract.** The P5 record uses USD 0.035 per 1M input and USD 0.14 per 1M output tokens from a 2026-11-29 snapshot. The official Bedrock pricing page could not be read for Nova Micro on 2026-12-02. Confirm the on-demand Standard rate for us-east-1, and record the result in `b-model-eligibility.md`. Registered from ORQ-44; pending.
+- **Amazon Nova Micro rates verified (2026-12-02).** The AWS Bedrock price list for `us-east-1` (offer published 2026-12-01) gives USD 0.000035 per 1K input tokens and USD 0.00014 per 1K output tokens, matching the P5 record (USD 0.035 and USD 0.14 per 1M). Source: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-east-1/index.json
+- **Conversation continuity is not active in the deployed backend (pre-existing).** `CONVERSATION_HISTORY_ENABLED` is unset in Cloud Run (default `False`), so the model receives only the current message. Found during ORQ-44 smoke testing (2026-12-02); not caused by ORQ-44. Pending work, planned as the initial block of the next RAG-related ORQ:
+  - Provisioning of the operational PostgreSQL role with least privilege.
+  - Configuration of `DATABASE_URL_OPS` as a managed secret (without it the history read fails and degrades to empty memory).
+  - Activation of `CONVERSATION_HISTORY_ENABLED`.
+  - End-to-end conversation continuity validation in Cloud Run.
 - **Secure frontend deployment and end-user authentication.** Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
 
 ## Open decisions
