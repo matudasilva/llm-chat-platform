@@ -1248,3 +1248,6 @@ retrieval quality or general runtime readiness; see Appendix AG for evidence
 limits.
 
 Purpose and boundaries: [[mission]] · Constraints and invariants: [[tech-stack]]
+
+- **Conversation titles with Nova Micro as the Task Model (ORQ-44, closed 2026-12-02).** Deterministic titles (Stage A) and the model-generated upgrade (Stage C) are live in the Cloud Run service `llm-chat-platform`, with the approved contract only (prompt v5, strategy S1, `amazon.nova-micro-v1:0`, us-east-1, stamp `8101f847…f656`). The T7 result for prompt v4 stays not met; T7b met D2 for prompt v5 on a single validation with the limits recorded in ORQ-44. The frontend runs locally. Limits: conversation continuity is pre-existing and blocked by configuration (next RAG ORQ), and the open verifications (Neon connection limit, tenant scope of the usage audit endpoint, Redis cache errors) are roadmap items.
+
