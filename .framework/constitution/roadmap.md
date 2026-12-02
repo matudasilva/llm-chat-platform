@@ -897,6 +897,8 @@ CO2e) this phase depends on.
 
 ## Independent roadmap items (registered 2026-12-02)
 
+- **Verify Neon connection limit against the Cloud Run scale.** The backend scales to 3 instances with a pool of 15 connections each (up to 45). Confirm the Neon plan's connection limit and adjust scale or pool if needed. Registered from ORQ-44 (2026-12-02); not checked from here (no Neon console access).
+- **Verify current Amazon Nova Micro rates against the P5 contract.** The P5 record uses USD 0.035 per 1M input and USD 0.14 per 1M output tokens from a 2026-11-29 snapshot. The official Bedrock pricing page could not be read for Nova Micro on 2026-12-02. Confirm the on-demand Standard rate for us-east-1, and record the result in `b-model-eligibility.md`. Registered from ORQ-44; pending.
 - **Secure frontend deployment and end-user authentication.** Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
 
 ## Open decisions
