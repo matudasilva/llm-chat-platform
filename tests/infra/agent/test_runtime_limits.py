@@ -328,3 +328,85 @@ async def test_tracing_environment_cannot_export_a_run(monkeypatch):
         langsmith_utils.get_env_var.cache_clear()
 
     assert seen == [False]
+
+
+async def test_admitted_run_is_not_refused_midway_and_the_extra_run_spends_nothing():
+    """The in-flight bound admits whole runs: no spend before a `busy` refusal."""
+    gate = asyncio.Event()
+
+    class GatedSearch(SearchLog):
+        async def __call__(self, query, **kwargs):
+            self.queries.append(query)
+            await gate.wait()
+            return "<untrusted_tool_result>\n[]\n</untrusted_tool_result>"
+
+    search = GatedSearch()
+    running = [
+        asyncio.create_task(
+            runtime(ScriptedModel(search_request(), answer()), search=search).run(run_input(tools=SEARCH))
+        )
+        for _ in range(2)
+    ]
+    while len(search.queries) < 2:
+        await asyncio.sleep(0.01)
+    store = MemoryStore()
+    extra = ScriptedModel(answer())
+
+    assert await _fails(extra, AgentStopReason.busy, store=store) == 0
+    assert store.counters == {}
+    gate.set()
+
+    assert [result.text for result in await asyncio.gather(*running)] == ["final answer"] * 2
+    assert (await runtime(extra).run(run_input())).text == "final answer"
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{}, {"finish_reason": "SAFETY"}, {"finish_reason": "RECITATION"},
+     {"stopReason": "content_filtered"}, {"stopReason": "guardrail_intervened"}],
+)
+async def test_abnormal_or_unknown_finish_is_charged_and_not_returned(metadata):
+    message = answer()
+    message.response_metadata = metadata
+    store = MemoryStore()
+
+    await _fails(ScriptedModel(message), AgentStopReason.model_error, store=store)
+
+    assert sum(store.counters.values()) == 15
+
+
+async def test_output_is_derived_from_the_total_when_counters_are_partial():
+    store = MemoryStore()
+    model = ScriptedModel(answer(usage={"input_tokens": 10, "output_tokens": 2, "total_tokens": 40}))
+
+    result = await runtime(model, store=store).run(run_input())
+
+    assert [(c.input_tokens, c.output_tokens) for c in result.model_calls] == [(10, 30)]
+    assert sum(store.counters.values()) == 40
+
+
+async def test_content_without_any_output_tokens_is_missing_usage():
+    model = ScriptedModel(answer(usage={"input_tokens": 10, "output_tokens": 0, "total_tokens": 10}))
+
+    await _fails(model, AgentStopReason.usage_missing)
+
+
+async def test_no_call_starts_after_cancellation_while_the_client_is_being_built():
+    building, release = threading.Event(), threading.Event()
+
+    class SlowBuild(ScriptedModel):
+        def build(self, entry, *, timeout_s):
+            building.set()
+            release.wait(5)
+            return self
+
+    model = SlowBuild(answer())
+    task = asyncio.create_task(runtime(model).run(run_input()))
+    await asyncio.to_thread(building.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    await asyncio.sleep(0.3)
+
+    assert model.calls == []

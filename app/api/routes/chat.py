@@ -4,6 +4,7 @@ import logging
 import sys
 import time
 import uuid
+from dataclasses import replace
 from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -680,6 +681,16 @@ async def chat(
                     )
                     metrics_provider_result = provider_result
                     generation_outcome = "ok"
+                    agent_result = getattr(stream_result, "agent", None)
+                    if agent_result is not None and provider_result is not None:
+                        # Request metrics cover every model call of the run.
+                        calls = agent_result.model_calls
+                        metrics_provider_result = replace(
+                            provider_result,
+                            input_tokens=sum(call.input_tokens for call in calls),
+                            output_tokens=sum(call.output_tokens for call in calls),
+                            total_tokens=sum(call.total_tokens for call in calls),
+                        )
 
                     try:
                         db.add(
@@ -725,7 +736,6 @@ async def chat(
 
                     # Earlier model calls of an agent run share the request id and
                     # carry no message link, so feedback still resolves one row.
-                    agent_result = getattr(stream_result, "agent", None)
                     if agent_result is not None:
                         try:
                             for call in agent_result.model_calls[:-1]:
