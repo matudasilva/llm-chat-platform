@@ -268,6 +268,36 @@ async def test_cancellation_stops_the_loop():
     assert len(model.calls) == 1 and search.queries == []
 
 
+async def test_a_failed_tool_call_cancels_its_siblings_before_they_send():
+    """Relies on the graph cancelling parallel tool tasks; pinned here."""
+
+    class SlowSecondReservation(MemoryStore):
+        searches = 0
+
+        async def reserve(self, key, disabled_key, amount, cap):
+            if key.startswith("agent:search"):
+                self.searches += 1
+                if self.searches > 1:
+                    await asyncio.sleep(0.3)
+            return await super().reserve(key, disabled_key, amount, cap)
+
+    class FailingSearch(SearchLog):
+        async def __call__(self, query, **kwargs):
+            self.queries.append(query)
+            raise RuntimeError("search down")
+
+    search = FailingSearch()
+    model = ScriptedModel(
+        tool_request(("web_search", {"query": "a"}), ("web_search", {"query": "b"}))
+    )
+
+    await _fails(model, AgentStopReason.tool_error, input=run_input(tools=SEARCH),
+                 search=search, store=SlowSecondReservation())
+    await asyncio.sleep(0.8)
+
+    assert search.queries == ["a"]
+
+
 async def test_nothing_new_starts_after_a_limit():
     model = ScriptedModel(search_request())
     search = SearchLog()
