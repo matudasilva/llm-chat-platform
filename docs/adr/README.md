@@ -89,3 +89,4 @@ Ver [`template.md`](template.md) para la estructura mínima de un nuevo ADR.
 | [019](019-isolated-candidate-eligibility.md) | Isolated Candidate Eligibility Against Trusted Records | Accepted (isolated preparation) | 2026-11-18 |
 | [020](020-global-manual-model-catalog.md) | Admit Global Manual Model Selections | Accepted | 2026-11-23 |
 | [021](021-upgrade-conversation-titles-through-a-validated-task-model.md) | Upgrade Conversation Titles Through a Validated Task Model After Commit | Accepted (implemented dark) | 2026-12-01 |
+| [022](022-agent-runtime-behind-a-framework-neutral-port.md) | Agent Runtime Behind a Framework-Neutral Port | Accepted (implemented, disabled by default) | 2026-12-04 |

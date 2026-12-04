@@ -1,11 +1,11 @@
-<svg width="960" height="700" viewBox="0 0 960 700" xmlns="http://www.w3.org/2000/svg" role="img">
+<svg width="960" height="760" viewBox="0 0 960 760" xmlns="http://www.w3.org/2000/svg" role="img">
 <title>Chat request flow (tenant-aware) — LLM Chat Platform</title>
-<desc>End-to-end path of a /chat request: middleware and tenant resolution, admission against a startup catalog, optional pre-transaction RAG retrieval, manual or configured provider composition, persistence and cache side effects. After the transaction commits, an optional title upgrade (ORQ-44 Stage C, off by default) makes one best-effort attempt to replace the deterministic title with one UPDATE.</desc>
+<desc>End-to-end path of a /chat request: middleware and tenant resolution, admission against a startup catalog, optional pre-transaction RAG retrieval, manual or configured provider composition, persistence and cache side effects. After the transaction commits, an optional title upgrade (ORQ-44 Stage C, off by default) makes one best-effort attempt to replace the deterministic title with one UPDATE. An opt-in streaming agent request (ORQ-47, off by default) replaces provider composition with a bounded agent runtime that runs outside the transaction and reuses the same persistence.</desc>
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="arrowdim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#8A8880" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
 </defs>
-<rect width="960" height="700" fill="#FBFAF7"/>
+<rect width="960" height="760" fill="#FBFAF7"/>
 <text x="480" y="36" text-anchor="middle" font-family="sans-serif" font-size="19" font-weight="600" fill="#26215C">Chat request flow (tenant-aware)</text>
 <text x="480" y="56" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#5F5E5A">/chat is the only write-path. One transaction per request. Tenant identity is resolved once, at the edge, and travels in a ContextVar.</text>
 
@@ -104,4 +104,9 @@
 
 <text x="480" y="628" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#5F5E5A">Manual selection binds one startup snapshot and bypasses cache. Dashed arrows show best-effort cache and telemetry.</text>
 <text x="480" y="660" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#8A8880">Consolidates chat-flow v1/v2 and tenant-flow-v1. Middleware order verified against app/main.py. Authoritative detail: docs/lld_llm_chat_platform_live_doc.md · ADR-003.</text>
+<!-- agent mode (ORQ-47) -->
+<g><rect x="60" y="678" width="840" height="62" rx="10" fill="#F1EFE8" stroke="#8A8880" stroke-width="0.8" stroke-dasharray="4 3"/>
+<text x="80" y="698" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#2C2C2A">Agent mode (ORQ-47, off by default): opt-in, streaming only</text>
+<text x="80" y="715" font-family="sans-serif" font-size="9.5" fill="#5F5E5A">history only (no retrieval, cache or fallback) → ownership read → bounded agent run outside any transaction, daily caps reserved in Redis</text>
+<text x="80" y="730" font-family="sans-serif" font-size="9.5" fill="#5F5E5A">→ buffered token → the same ownership check and atomic persistence → done with an agent summary · any limit: error, nothing persisted</text></g>
 </svg>
