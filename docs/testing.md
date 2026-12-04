@@ -33,6 +33,19 @@ The same command must pass with a real `.env` present in the repository root.
 Tests must never contact Bedrock, OpenAI, Notion, Redis, or an external
 PostgreSQL instance unless a dedicated integration test explicitly opts in.
 
+## Dependency lock
+
+`app/requirements.txt` pins every direct dependency with `==` and applies
+`app/requirements.lock` as a constraints file, so the image and CI install the
+locked versions. The lock targets Python 3.13 on linux/amd64 and is generated
+with `uv` (verified with 0.13.10).
+
+To change a dependency, edit `app/requirements.txt` and run `make lock`. Versions
+already in the lock are kept unless a requirement forces another one; review the
+lock diff before committing. `make lock-check` regenerates a copy and fails on any
+difference (it needs network access). `tests/core/test_dependency_pins.py` checks
+offline that every direct pin matches the lock.
+
 ## Migration path note
 
 The application image stores Alembic configuration at `app/alembic.ini`.
