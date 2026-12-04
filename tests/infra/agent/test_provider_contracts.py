@@ -59,8 +59,10 @@ async def test_bedrock_converse_tool_round_trip(monkeypatch, reasoning):
     thinking = [{"reasoningContent": {"reasoningText": {"text": "thinking"}}}] if reasoning else []
     stub = Stubber(client)
     for content, stop in (
-        (thinking + [{"toolUse": {"toolUseId": "t1", "name": "web_search", "input": {"query": "q"}}}],
-         "tool_use"),
+        (thinking + [
+            {"toolUse": {"toolUseId": name, "name": "web_search", "input": {"query": name}}}
+            for name in ("a", "b")
+        ], "tool_use"),
         (thinking + [{"text": "done"}], "end_turn"),
     ):
         stub.add_response("converse", {
@@ -81,11 +83,13 @@ async def test_bedrock_converse_tool_round_trip(monkeypatch, reasoning):
     result = await _run(NEMOTRON, search)
 
     assert result.text == "done"
-    assert search.queries == ["q"]
+    assert sorted(search.queries) == ["a", "b"]
     assert [(c.input_tokens, c.output_tokens) for c in result.model_calls] == [(50, 20), (50, 20)]
     assert [t["toolSpec"]["name"] for t in sent[0]["toolConfig"]["tools"]] == ["web_search"]
     assert sent[0]["inferenceConfig"] == {"maxTokens": 1024}
-    assert [next(iter(block)) for block in sent[1]["messages"][-1]["content"]] == ["toolResult"]
+    last = sent[1]["messages"][-1]
+    assert [next(iter(block)) for block in last["content"]] == ["toolResult", "toolResult"]
+    assert [m["role"] for m in sent[1]["messages"]] == ["user", "assistant", "user"]
 
 
 def _vertex_transport(monkeypatch, replies):
@@ -110,13 +114,14 @@ async def test_vertex_function_calling_round_trip(monkeypatch):
     usage = {"promptTokenCount": 50, "candidatesTokenCount": 10, "thoughtsTokenCount": 15,
              "totalTokenCount": 75}
 
-    def reply(part):
-        return {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}],
+    def reply(*parts):
+        return {"candidates": [{"content": {"role": "model", "parts": list(parts)}, "finishReason": "STOP"}],
                 "usageMetadata": usage}
 
     sent = _vertex_transport(monkeypatch, [
-        reply({"functionCall": {"name": "web_search", "args": {"query": "q"}},
-               "thoughtSignature": signature}),
+        reply({"functionCall": {"name": "web_search", "args": {"query": "a"}},
+               "thoughtSignature": signature},
+              {"functionCall": {"name": "web_search", "args": {"query": "b"}}}),
         reply({"text": "done"}),
     ])
     search = SearchLog()
@@ -124,14 +129,16 @@ async def test_vertex_function_calling_round_trip(monkeypatch):
     result = await _run(GEMINI, search)
 
     assert result.text == "done"
-    assert search.queries == ["q"]
+    assert sorted(search.queries) == ["a", "b"]
     # Thinking tokens are billed as output and must be counted as such.
     assert [(c.input_tokens, c.output_tokens) for c in result.model_calls] == [(50, 25), (50, 25)]
     request, timeout = sent[0]
     assert [f["name"] for t in request["tools"] for f in t["functionDeclarations"]] == ["web_search"]
     assert request["generationConfig"]["maxOutputTokens"] == 1024
     assert 0 < timeout <= 30
-    assert "thoughtSignature" in sent[1][0]["contents"][1]["parts"][0]
+    _, called, answered = sent[1][0]["contents"]
+    assert "thoughtSignature" in called["parts"][0]
+    assert ["functionResponse" in part for part in answered["parts"]] == [True, True]
 
 
 @pytest.mark.parametrize("status", [429, 503])
