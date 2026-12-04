@@ -46,7 +46,7 @@ is operational in the deployed backend. RAG moves to a later ORQ with the same s
    It also covers the Redis connectivity errors and the database connection-limit check
    listed under §Independent roadmap items.
 3. **ORQ-47 agent runtime, reuse-first.** A minimal `AgentRuntimePort` in the domain with
-   a Deep Agents adapter as the first implementation; `/chat` stays the only write path
+   a LangChain `create_agent` adapter as the first implementation; `/chat` stays the only write path
    and `ProviderPort` is unchanged for plain chat. Agent models are bound from catalog
    entries through an infrastructure model factory, as a direction conditional on
    ADR-022 (written in ORQ-47's PR). Agent mode initially has no `ResilientProvider`
@@ -62,9 +62,10 @@ is operational in the deployed backend. RAG moves to a later ORQ with the same s
    **Amendment (2026-12-04, ORQ-47 planning):** read-only MCP, Notion included, is deferred
    until end-user authentication exists (ORQ-49), because the tenant header is not
    authenticated. **Pending incorporation:** schedule it after ORQ-49, and re-check the
-   `mcp` version compatibility of any adapter library then. If Deep Agents fails ORQ-47's
-   dependency and tool-allowlist gate, LangChain `create_agent` is the approved alternative
-   behind the same port.
+   `mcp` version compatibility of any adapter library then.
+   **Amendment (2026-12-04, ORQ-47 T1):** Deep Agents failed the tool-allowlist gate, so
+   LangChain `create_agent` is the first adapter. Deep Agents stays a possible later adapter
+   behind the same port, subject to the same gate.
 4. **Observability and evaluation.** OpenTelemetry stays the instrumentation standard.
    Arize Phoenix (local) and NVIDIA NeMo Agent Toolkit are explicit ORQ-50 candidates;
    NeMo adoption is decided there after training results and a bounded evaluation. No LangSmith Plus, no
@@ -1327,7 +1328,8 @@ CO2e) this phase depends on.
   replaces items 2–6 of the Minimum Usable Platform track and reverses its "no MCP,
   LangGraph" line for tool calling, merging web search and native tool calling into
   ORQ-47. The agent runtime resumes the orchestrator line ADR-001 left pending,
-  through a port and a reused framework (Deep Agents) instead of a custom runtime.
+  through a port and a reused framework (Deep Agents; changed to LangChain `create_agent`
+  by the ORQ-47 T1 gate) instead of a custom runtime.
   ADR-022 is written in ORQ-47's PR; ORQ-45 changes no code and writes no ADR. The
   inherited ORQ-37 gates, ORQ-41 limitations and ORQ-44 residuals stay open. While
   the cross-provider reviewer is unavailable, ordinary gates may use a fresh
