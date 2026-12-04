@@ -33,6 +33,10 @@ RAG_SPAN_NAMES: frozenset[str] = frozenset(
 # Gate B1 onwards (both modes) and Mode B only, respectively.
 MEMORY_SPAN_NAMES: frozenset[str] = frozenset({"memory.assemble", "memory.rank"})
 
+# ORQ-47 agent runtime. Counts, names and classified outcomes only.
+AGENT_SPAN_NAMES: frozenset[str] = frozenset({"agent.run", "agent.model_call", "agent.tool_call"})
+
+# The RAG stage schema the dashboard check reads; agent spans are declared apart.
 SPAN_NAMES: frozenset[str] = frozenset({REQUEST_SPAN}) | RAG_SPAN_NAMES | MEMORY_SPAN_NAMES
 
 # --- Attribute keys -------------------------------------------------------
@@ -71,6 +75,11 @@ STAGE_ATTRIBUTES: frozenset[str] = frozenset(
         "memory.history_row_cap_reached",
         "provider.name",
         "provider.model",
+        "agent.stop_reason",
+        "agent.model_call_count",
+        "agent.tool_call_count",
+        "agent.tool_name",
+        "agent.tool_status",
     }
 # `stage.duration_ms` is deliberately NOT declared: a span already carries its
 # own start and end, so an attribute duplicating it would mean adding timing

@@ -41,7 +41,7 @@ _MAX_OUTPUT_TOKENS = 65536
 _FIELDS = frozenset({"id", "enabled", "display_name", "description", "provider", "model", "location", "max_output_tokens"})
 # ORQ-44 D8: optional attributes; an entry without them behaves exactly as before (a chat entry, no title eligibility).
 _OPTIONAL_FIELDS = frozenset({"supported_roles", "title_contract"})
-_ROLES = ("chat", "task")
+_ROLES = ("chat", "task", "agent")
 _TITLE_CONTRACT = re.compile(r"[0-9a-f]{64}\Z")
 
 
