@@ -644,7 +644,8 @@ end-user authentication are a separate roadmap item, not part of this feature.
 
 An opt-in `/chat` request can run a bounded tool-using agent behind a framework-neutral port
 (`AgentRuntimePort`, ADR-022; LangChain `create_agent` adapter in `app/infra/agent/`). Plain
-chat is unchanged. It has not been deployed, activated or run against a real model.
+chat is unchanged. It has not been deployed or activated. A local smoke on 2026-12-04 ran one question without tools
+and one with search against Bedrock Nemotron Nano 3 30B and Vertex Gemini 3.5 Flash-Lite.
 
 **Request.** `{"stream": true, "model_id": "<id>", "agent": true, "agent_search": false}`.
 It is refused with 422, before any spend, unless `AGENT_MODE_ENABLED=true`, the request
