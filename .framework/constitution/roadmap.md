@@ -46,25 +46,31 @@ dependency installation, paid calls or production activation.
    and `ProviderPort` is unchanged for plain chat. Agent models are bound from catalog
    entries through an infrastructure model factory, as a direction conditional on
    ADR-022 (written in ORQ-47's PR). Agent mode initially has no `ResilientProvider`
-   fallback or routing evidence, and no new fallback mechanism is built. The SSE contract
+   fallback or routing evidence, and no new fallback mechanism is built. The runtime must
+   respect the model catalog, authorization, tenant isolation, budgets, telemetry and
+   cost control. The SSE contract
    stays `token`/`done`/`error`; tool activity is summarized in additive `done` keys.
    Tools: web search (Tavily only, behind a provider-neutral contract, paid use off, hard
-   daily cap), read-only MCP, and the existing read capabilities only where their
+   daily cap enforced before the call by a concurrency-safe control; official free tiers,
+   prices and terms verified before its spec; other providers possible later), read-only MCP, and the existing read capabilities only where their
    allowlists are approved. Caps on model calls, tool calls, wall time and cost,
    egress allowlists and a prompt-injection boundary ship with the first integration.
 4. **Observability and evaluation.** OpenTelemetry stays the instrumentation standard.
    Arize Phoenix (local) and NVIDIA NeMo Agent Toolkit are explicit ORQ-50 candidates;
-   NeMo adoption is decided there after a bounded evaluation. No LangSmith Plus, no
+   NeMo adoption is decided there after training results and a bounded evaluation. No LangSmith Plus, no
    LiteLLM or other gateway without a demonstrated need.
 5. **Frontend and access.** assistant-ui and the managed authentication vendor are
-   decided in ORQ-49.
+   decided in ORQ-49. **Document upload (ORQ-48)** keeps the earlier safeguards: PDF text,
+   TXT and Markdown, tenant and conversation isolation, citations, the existing RAG
+   pipeline, no OCR, and no new vector engine or infrastructure without approval.
 6. **Execution model.** Supervision by exception: the orchestrator works autonomously
    within the approved scope, constraints and budget; mandatory framework gates are
-   never deferred or batched away; material decisions are grouped in a target of three
-   decision packets per ORQ. Model delegation: Sonnet orchestrates, Haiku takes
+   never deferred or batched away; there are no routine confirmations; material decisions
+   are grouped in a target of three decision packets per ORQ. Model delegation: Sonnet orchestrates, Haiku takes
    low-complexity work, deterministic scripts replace models where possible, Codex
-   (Terra/Luna) when available and verifiable, Opus only for exceptional problems. The
-   model actually used is recorded. Each ORQ records delivery metrics (calendar time,
+   (Terra/Luna) when available and verifiable, cross-provider when it cuts cost or adds
+   independence, Opus only for exceptional problems, with no automatic escalation or
+   unproductive retries. The model actually used is recorded. Each ORQ records delivery metrics (calendar time,
    operator interventions and time, agent tokens, review rounds, model escalations,
    reused versus custom capabilities, integration conflicts).
 7. **Estimates (hypotheses, not commitments).** About 47 engineering days in total;
@@ -75,7 +81,8 @@ dependency installation, paid calls or production activation.
 ## Current next steps — 2026-11-29
 
 Historical since 2026-12-04: items 2–6 of the track below are superseded by the
-reuse-first daily-use track above.
+reuse-first daily-use track above. The Bedrock model lifecycle watch registered at the
+end of the track is still pending.
 
 1. **ORQ-43 is Closed Locally and active in production.** The global manual
    model catalog (Nemotron Nano 3 on Bedrock and Gemini 3.5 Flash-Lite on
@@ -1315,7 +1322,9 @@ CO2e) this phase depends on.
   the cross-provider reviewer is unavailable, ordinary gates may use a fresh
   same-provider reviewer with reduced independence recorded explicitly; a material
   gate that needs more independence is raised to the operator as a concrete
-  exception. There is no general waiver of mandatory controls.
+  exception, and the cross-provider reviewer is prioritized for architecture, security
+  and isolation reviews once available. There is no general waiver of mandatory
+  controls.
 
 ## Related
 
