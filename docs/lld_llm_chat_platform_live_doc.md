@@ -1796,7 +1796,8 @@ Decision record: `docs/adr/022-agent-runtime-behind-a-framework-neutral-port.md`
 1. Admission refuses an invalid opt-in with 422 before any dependency spends or reads.
 2. History is assembled as for plain chat; retrieval is skipped.
 3. For an existing conversation a short ownership read refuses unknown or foreign ids.
-4. The agent runs outside any database transaction; its output is buffered.
+4. The agent takes one of 2 per-instance run slots, then runs outside any database
+   transaction; its output is buffered. A blocked or unknown stop reason fails the run.
 5. The existing transaction re-checks ownership and persists one user and one assistant
    message, one usage row linked to the assistant message and one unlinked row per earlier
    model call, all with the same `request_id`.
