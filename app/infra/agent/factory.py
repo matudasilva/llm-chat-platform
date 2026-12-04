@@ -21,8 +21,9 @@ def build_agent_runtime(configuration: Any) -> LangChainAgentRuntime:
     store = RedisQuotaStore(redis_client)
     key = configuration.agent_search_api_key
     search = None
-    if key is not None and key.get_secret_value():
-        search = functools.partial(tavily_search, api_key=key.get_secret_value())
+    value = key.get_secret_value() if key is not None else ""
+    if value:
+        search = functools.partial(tavily_search, api_key=value)
     return LangChainAgentRuntime(
         model_builder=functools.partial(
             build_chat_model, vertex_project_id=configuration.vertex_project_id
