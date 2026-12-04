@@ -8,7 +8,74 @@
 > recorded in an ADR. The authoritative live state lives in the Notion Master
 > Project Document; this file is the local AIT V3 planning surface.
 
+## Current next steps — 2026-12-04
+
+Registered by ORQ-45 (Strategic Roadmap & Autonomous Execution Planning), approved by
+the operator on 2026-12-04. It supersedes items 2–6 of the Minimum Usable Platform
+track below; the 2026-11-29 section is kept as history. Numbers are provisional and are
+claimed by `fw-plan` only when each ORQ opens. Nothing here authorizes implementation,
+dependency installation, paid calls or production activation.
+
+### Reuse-first daily-use track — registered 2026-12-04
+
+| ORQ (provisional) | Title | Hard dependencies |
+|---|---|---|
+| ORQ-46 | RAG & Conversation History Enablement | ORQ-45 |
+| ORQ-47 | Framework-Agnostic Agent Runtime (web search, tool calling, read-only MCP) | ORQ-45 |
+| ORQ-48 | Document Upload & Agentic RAG | ORQ-46, ORQ-47 |
+| ORQ-49 | Secure Access & Frontend | ORQ-45 |
+| ORQ-50 | Agent Observability & Evaluation | ORQ-47 |
+| ORQ-51 | Proactive & Scheduled Agents | ORQ-47, ORQ-49 |
+| ORQ-52 | Daily Usage & Stabilization | ORQ-48, ORQ-49 |
+
+1. **ORQ-46 and ORQ-47 run in parallel** (at most two active ORQs, one orchestrator),
+   conditional on a worktree dry run; otherwise they run in sequence. ORQ-46 merges and
+   deploys first; ORQ-47 rebases and deploys after, with its agent flag off until
+   validated. If one ORQ is blocked, the other's authorized work continues unless a
+   material dependency exists. Later pairs: ORQ-48 with ORQ-49, then ORQ-50 with ORQ-51.
+2. **ORQ-46 starts with conversation history**, before RAG: least-privilege operational
+   database role, the operational connection string as a managed secret, the history
+   flag, and end-to-end continuity validation in the deployed backend. Then RAG: corpus
+   scope decision (the production corpus is empty), operational acceptance criteria
+   defined before measuring, inherited ORQ-37 gates (failed or unmeasured, not waived),
+   explicit operator approval for the production change, and a demonstrated rollback.
+   It also covers the Redis connectivity errors and the database connection-limit check
+   listed under §Independent roadmap items.
+3. **ORQ-47 agent runtime, reuse-first.** A minimal `AgentRuntimePort` in the domain with
+   a Deep Agents adapter as the first implementation; `/chat` stays the only write path
+   and `ProviderPort` is unchanged for plain chat. Agent models are bound from catalog
+   entries through an infrastructure model factory, as a direction conditional on
+   ADR-022 (written in ORQ-47's PR). Agent mode initially has no `ResilientProvider`
+   fallback or routing evidence, and no new fallback mechanism is built. The SSE contract
+   stays `token`/`done`/`error`; tool activity is summarized in additive `done` keys.
+   Tools: web search (Tavily only, behind a provider-neutral contract, paid use off, hard
+   daily cap), read-only MCP, and the existing read capabilities only where their
+   allowlists are approved. Caps on model calls, tool calls, wall time and cost,
+   egress allowlists and a prompt-injection boundary ship with the first integration.
+4. **Observability and evaluation.** OpenTelemetry stays the instrumentation standard.
+   Arize Phoenix (local) and NVIDIA NeMo Agent Toolkit are explicit ORQ-50 candidates;
+   NeMo adoption is decided there after a bounded evaluation. No LangSmith Plus, no
+   LiteLLM or other gateway without a demonstrated need.
+5. **Frontend and access.** assistant-ui and the managed authentication vendor are
+   decided in ORQ-49.
+6. **Execution model.** Supervision by exception: the orchestrator works autonomously
+   within the approved scope, constraints and budget; mandatory framework gates are
+   never deferred or batched away; material decisions are grouped in a target of three
+   decision packets per ORQ. Model delegation: Sonnet orchestrates, Haiku takes
+   low-complexity work, deterministic scripts replace models where possible, Codex
+   (Terra/Luna) when available and verifiable, Opus only for exceptional problems. The
+   model actually used is recorded. Each ORQ records delivery metrics (calendar time,
+   operator interventions and time, agent tokens, review rounds, model escalations,
+   reused versus custom capabilities, integration conflicts).
+7. **Estimates (hypotheses, not commitments).** About 47 engineering days in total;
+   with two parallel ORQs, about 26–30 working days to a daily-use-ready platform
+   (end of ORQ-51) and about 36–40 to stabilization (ORQ-52 needs at least ten
+   calendar days of real use).
+
 ## Current next steps — 2026-11-29
+
+Historical since 2026-12-04: items 2–6 of the track below are superseded by the
+reuse-first daily-use track above.
 
 1. **ORQ-43 is Closed Locally and active in production.** The global manual
    model catalog (Nemotron Nano 3 on Bedrock and Gemini 3.5 Flash-Lite on
@@ -897,16 +964,16 @@ CO2e) this phase depends on.
 
 ## Independent roadmap items (registered 2026-12-02)
 
-- **Verify Neon connection limit against the Cloud Run scale.** The backend scales to 3 instances with a pool of 15 connections each (up to 45). Confirm the Neon plan's connection limit and adjust scale or pool if needed. Registered from ORQ-44 (2026-12-02); not checked from here (no Neon console access).
+- **Verify Neon connection limit against the Cloud Run scale.** Planned in ORQ-46 (2026-12-04). The backend scales to 3 instances with a pool of 15 connections each (up to 45). Confirm the Neon plan's connection limit and adjust scale or pool if needed. Registered from ORQ-44 (2026-12-02); not checked from here (no Neon console access).
 - **Amazon Nova Micro rates verified (2026-12-02).** The AWS Bedrock price list for `us-east-1` (offer published 2026-12-01) gives USD 0.000035 per 1K input tokens and USD 0.00014 per 1K output tokens, matching the P5 record (USD 0.035 and USD 0.14 per 1M). Source: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-east-1/index.json
-- **Conversation continuity is not active in the deployed backend (pre-existing).** `CONVERSATION_HISTORY_ENABLED` is unset in Cloud Run (default `False`), so the model receives only the current message. Found during ORQ-44 smoke testing (2026-12-02); not caused by ORQ-44. Pending work, planned as the initial block of the next RAG-related ORQ:
+- **Conversation continuity is not active in the deployed backend (pre-existing).** Planned as the first block of ORQ-46 (2026-12-04). `CONVERSATION_HISTORY_ENABLED` is unset in Cloud Run (default `False`), so the model receives only the current message. Found during ORQ-44 smoke testing (2026-12-02); not caused by ORQ-44. Pending work, planned as the initial block of the next RAG-related ORQ:
   - Provisioning of the operational PostgreSQL role with least privilege.
   - Configuration of `DATABASE_URL_OPS` as a managed secret (without it the history read fails and degrades to empty memory).
   - Activation of `CONVERSATION_HISTORY_ENABLED`.
   - End-to-end conversation continuity validation in Cloud Run.
 - **Usage-events audit endpoint is not tenant-scoped (pre-existing).** `GET /usage-events` lists events across tenants: the `usage_events` table has no tenant column, and the staging key is the only gate. Found during ORQ-44 smoke testing (2026-12-02). Decide the tenant model for audit reads before any exposure beyond staging.
-- **Redis cache write errors in Cloud Run logs (pre-existing).** `chat_response_cache.set` logs a connection traceback when Redis is unreachable from the service; chat requests still succeed. Verify the Redis endpoint and credentials for the service.
-- **Secure frontend deployment and end-user authentication.** Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
+- **Redis cache write errors in Cloud Run logs (pre-existing).** Planned in ORQ-46 (2026-12-04). `chat_response_cache.set` logs a connection traceback when Redis is unreachable from the service; chat requests still succeed. Verify the Redis endpoint and credentials for the service.
+- **Secure frontend deployment and end-user authentication.** Planned as ORQ-49 (2026-12-04). Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
 
 ## Open decisions
 
@@ -1237,6 +1304,18 @@ CO2e) this phase depends on.
   concrete blockers (the three evidence items above), unsupported capabilities
   remain disabled, and no runtime-readiness claim. No new ORQ-40 capability is
   enabled; system invariants remain unchanged.
+- **Reuse-first roadmap and autonomous execution model** (ORQ-45, operator decision,
+  2026-12-04): the reuse-first daily-use track in §Current next steps — 2026-12-04
+  replaces items 2–6 of the Minimum Usable Platform track and reverses its "no MCP,
+  LangGraph" line for tool calling, merging web search and native tool calling into
+  ORQ-47. The agent runtime resumes the orchestrator line ADR-001 left pending,
+  through a port and a reused framework (Deep Agents) instead of a custom runtime.
+  ADR-022 is written in ORQ-47's PR; ORQ-45 changes no code and writes no ADR. The
+  inherited ORQ-37 gates, ORQ-41 limitations and ORQ-44 residuals stay open. While
+  the cross-provider reviewer is unavailable, ordinary gates may use a fresh
+  same-provider reviewer with reduced independence recorded explicitly; a material
+  gate that needs more independence is raised to the operator as a concrete
+  exception. There is no general waiver of mandatory controls.
 
 ## Related
 
