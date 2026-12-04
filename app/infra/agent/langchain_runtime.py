@@ -265,6 +265,8 @@ class LangChainAgentRuntime:
     async def run(self, input: AgentRunInput) -> AgentRunResult:
         if not _slots.acquire(blocking=False):
             logger.info("agent.run_refused request_id=%s reason=busy", input.request_id)
+            with span("agent.run", **{"provider.name": input.model.provider}) as current:
+                set_attribute(current, "agent.stop_reason", AgentStopReason.busy.value)
             raise AgentRunError(AgentStopReason.busy)
         run = _Run(input, self)
         try:
