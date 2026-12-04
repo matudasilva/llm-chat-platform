@@ -2883,3 +2883,9 @@ search screen covers prefixed, suffixed and quoted secret assignments; no model 
 after a run is closed; request metrics sum all agent calls; the agent tests run in CI.
 
 Hermetic suite after the follow-up: 2576 passed, 363 skipped. CI has not run on this branch.
+
+Local live smoke (2026-12-04, operator authorized; supersedes the "no real provider" statement
+above): four `/chat` agent requests on Bedrock Nemotron Nano 3 30B and Vertex Gemini 3.5
+Flash-Lite ended in `done` with persisted messages; both search cases made one successful search.
+Estimated cost USD 0.0006. One Nemotron arithmetic answer did not contain the expected number.
+Nothing was deployed or activated.
