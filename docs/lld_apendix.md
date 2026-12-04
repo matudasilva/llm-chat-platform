@@ -2881,3 +2881,5 @@ Follow-up after the implementation review (2026-12-04): in-flight admission is p
 abnormal stop reasons are rejected; billed output is derived from the reported total; the
 search screen covers prefixed, suffixed and quoted secret assignments; no model call starts
 after a run is closed; request metrics sum all agent calls; the agent tests run in CI.
+
+Hermetic suite after the follow-up: 2576 passed, 363 skipped. CI has not run on this branch.
