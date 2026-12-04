@@ -122,7 +122,8 @@ async def test_accumulated_tokens_stop_the_next_call():
 
 
 async def test_model_error_is_not_retried():
-    model = ScriptedModel(RuntimeError("boom"))
+    # A retry would succeed on the second step.
+    model = ScriptedModel(RuntimeError("boom"), answer())
 
     assert await _fails(model, AgentStopReason.model_error) == 1
 
@@ -250,7 +251,9 @@ async def test_cancellation_stops_the_loop():
         return search_request()
 
     model = ScriptedModel(slow_tool_request, answer())
-    session = await runtime(model, store=store, search=search).stream(run_input(tools=SEARCH))
+    session = await runtime(model, store=store, search=search).stream(
+        run_input(tools=SEARCH, deadline_s=1.0)
+    )
     consumer = asyncio.create_task(session.chunks.__anext__())
     while not model.calls:
         await asyncio.sleep(0.01)
@@ -259,9 +262,22 @@ async def test_cancellation_stops_the_loop():
     with pytest.raises(asyncio.CancelledError):
         await consumer
     release.set()
-    await asyncio.sleep(0.5)
+    # AC5: watch the call log until the deadline plus 5 seconds.
+    await asyncio.sleep(6.0)
 
     assert len(model.calls) == 1 and search.queries == []
+
+
+async def test_nothing_new_starts_after_a_limit():
+    model = ScriptedModel(search_request())
+    search = SearchLog()
+
+    await _fails(model, AgentStopReason.tool_call_limit,
+                 input=run_input(tools=SEARCH, max_tool_calls=1, deadline_s=1.0), search=search)
+    seen = (len(model.calls), len(search.queries))
+    await asyncio.sleep(6.0)
+
+    assert (len(model.calls), len(search.queries)) == seen == (2, 1)
 
 
 async def test_tracing_environment_cannot_export_a_run(monkeypatch):
