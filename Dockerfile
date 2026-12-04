@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 # Install runtime dependencies first (cache-friendly)
-COPY app/requirements.txt /app/requirements.txt
+COPY app/requirements.txt app/requirements.lock /app/
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 # Dev-only: optionally install test/dev dependencies (e.g., pytest)
