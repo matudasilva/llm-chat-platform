@@ -35,6 +35,21 @@ async def _search(handler):
     )
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "client_" + "secret" + "=abc123456",
+        "access_" + "token" + "=abc123456",
+        "DB_" + "PASSWORD" + "=abc123456",
+        "AWS_SECRET_" + "ACCESS_KEY" + "=abc123456",
+        "OPENAI_" + "API_KEY" + ": abc123456",
+        '{"' + "password" + '": "abc123456"}',
+    ],
+)
+def test_prefixed_suffixed_and_quoted_assignments_are_refused(query):
+    assert query_refusal(query) is not None
+
+
 async def test_one_basic_request_to_the_fixed_host():
     requests = []
 

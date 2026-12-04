@@ -25,7 +25,8 @@ USAGE = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
 
 
 def answer(text: str = "final answer", usage: dict | None = USAGE) -> AIMessage:
-    return AIMessage(content=text, usage_metadata=dict(usage) if usage else None)
+    return AIMessage(content=text, usage_metadata=dict(usage) if usage else None,
+                     response_metadata={"stopReason": "end_turn"})
 
 
 def tool_request(*calls: tuple[str, dict], usage: dict | None = USAGE) -> AIMessage:
@@ -33,6 +34,7 @@ def tool_request(*calls: tuple[str, dict], usage: dict | None = USAGE) -> AIMess
         content="",
         tool_calls=[{"name": name, "args": args, "id": uuid.uuid4().hex} for name, args in calls],
         usage_metadata=dict(usage) if usage else None,
+        response_metadata={"stopReason": "tool_use"},
     )
 
 

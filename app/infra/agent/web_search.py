@@ -30,7 +30,8 @@ _SECRET_PATTERNS = tuple(
         r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.",
         r"-----BEGIN [A-Z ]*PRIVATE KEY",
         r"\bbearer\s+[A-Za-z0-9._-]{16,}",
-        r"\b(?:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*\S{6,}",
+        # No leading word boundary: client_secret, DB_PASSWORD and quoted keys count.
+        r"(?:password|passwd|secret|api[_-]?key|access[_-]?key|token)[\w-]*[\"']?\s*[:=]\s*\S{6,}",
         r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@",
     )
 )
