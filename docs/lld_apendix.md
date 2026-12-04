@@ -2655,3 +2655,8 @@ real model or search provider was called, and nothing was deployed or activated.
 * Local end-to-end run (real PostgreSQL, Redis and server; scripted model and search): tool and
   existing-conversation requests persisted, another tenant was refused, feedback returned 200,
   and no model call or search followed a client disconnect during the silent period.
+
+Follow-up after the implementation review (2026-12-04): in-flight admission is per run;
+abnormal stop reasons are rejected; billed output is derived from the reported total; the
+search screen covers prefixed, suffixed and quoted secret assignments; no model call starts
+after a run is closed; request metrics sum all agent calls; the agent tests run in CI.

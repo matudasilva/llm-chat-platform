@@ -537,7 +537,9 @@ python -m pytest -q \
   tests/api/test_health_readyz.py \
   tests/api/test_request_ids.py \
   tests/api/test_request_size_limit.py \
-  tests/api/test_structured_logging.py
+  tests/api/test_structured_logging.py \
+  tests/api/test_orq47_agent_chat.py \
+  tests/infra/agent
 ```
 
 * Default Docker build validation:
@@ -656,8 +658,9 @@ persists nothing. History is included; retrieval, the response cache and provide
 are not used.
 
 **Per-request maximums:** 6 model calls, 6 tool calls, 3 searches, 8,000 characters per tool
-result, 90 s deadline, 120,000 tokens, 30 s per call. At most 2 model calls in flight per
-instance.
+result, 90 s deadline, 120,000 tokens, 30 s per call. At most 2 agent runs per instance; a
+further request is refused as `agent_busy` before it spends. A model call abandoned at a
+deadline or disconnect keeps its slot until it ends.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -669,7 +672,9 @@ instance.
 
 Each model call reserves its worst-case cost in Redis before it is sent. Missing usage, or
 usage above the reservation, fails the run; excess also disables agent mode for that day.
-Without Redis no call is made.
+Output tokens are taken as total minus input when the provider's counters say less. A response
+that stops for any reason other than completion, tool use or the token cap (safety, content
+filter, unknown) fails the run and is not persisted. Without Redis no call is made.
 
 **Search and your data.** `agent_search` consents to sending any text the model derives from
 the message, the history or earlier results to the search provider: nothing in context is
