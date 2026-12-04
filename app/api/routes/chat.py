@@ -15,6 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ChatAdmission, admit_chat_request, get_chat_db, get_chat_memory_context, get_chat_rag_context, get_chat_service
 from app.core.domain.added_context_budget import enforce_added_context_cap
+from app.core.domain.agent_runtime import (
+    WEB_SEARCH_TOOL_ID,
+    AgentModelCall,
+    AgentRunError,
+    AgentRunResult,
+    AgentStopReason,
+)
 from app.core.domain.chat_memory import ChatMemoryContext
 from app.core.domain.chat_service import ChatService
 from app.core.domain.chat_types import ChatServiceResult
@@ -33,7 +40,7 @@ from app.http import pipeline_metrics
 from app.infra.db.session import get_db, get_history_sessionmaker, short_lived_history_session
 from app.models.conversation import Conversation
 from app.models.message import Message, MessageRole
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 from app.models.rag_request_metrics import RagRequestMetrics
 from app.models.usage_event import UsageEvent
@@ -132,6 +139,37 @@ async def _upgrade_title_after_commit(
         raise
     except Exception:
         logger.warning("chat.title_step_failed", extra={"event": "chat.title_step_failed", "conversation_id": str(conversation_id)})
+
+
+def _agent_call_usage(
+    provider_result: ProviderResult, request_id: uuid.UUID, call: AgentModelCall
+) -> UsageEvent:
+    return UsageEvent(
+        id=uuid.uuid4(),
+        provider=provider_result.provider,
+        model_version=provider_result.model_version,
+        prompt_version=provider_result.prompt_version,
+        status=ChatStatus.success.value,
+        request_id=request_id,
+        latency_ms=call.latency_ms,
+        error_message=None,
+        conversation_id=None,
+        message_id=None,
+        input_tokens=call.input_tokens,
+        output_tokens=call.output_tokens,
+        total_tokens=call.total_tokens,
+    )
+
+
+def _agent_summary(result: AgentRunResult) -> dict:
+    return {
+        "stop_reason": result.stop_reason.value,
+        "model_call_count": len(result.model_calls),
+        "tool_calls": [
+            {"name": call.name, "status": call.status, "latency_ms": call.latency_ms}
+            for call in result.tool_calls
+        ],
+    }
 
 
 def _sse(event: str, data: str) -> str:
@@ -509,6 +547,14 @@ async def chat(
         for source in rag_context.sources
     ]
 
+    agent_entry = (
+        effective_admission.entry if effective_admission is not None and effective_admission.agent else None
+    )
+    if agent_entry is not None:
+        # Fail closed if a dependency override supplied retrieval context.
+        provider_metadata = memory_context.provider_metadata or None
+        public_sources = []
+
     if getattr(payload, "stream", False):
         stream_bypass_reason = (
             "manual_selection"
@@ -544,7 +590,27 @@ async def chat(
                 }
                 if provider_metadata is not None:
                     stream_kwargs["provider_metadata"] = provider_metadata
-                stream_session = await chat_service.stream_chat(**stream_kwargs)
+                if agent_entry is None:
+                    stream_session = await chat_service.stream_chat(**stream_kwargs)
+                else:
+                    # Refuse a foreign or unknown conversation before any spend.
+                    # A column read keeps the object out of the identity map, so
+                    # the check inside the write transaction reads fresh state.
+                    if not is_new_conversation:
+                        async with db.begin():
+                            owner = await db.scalar(
+                                select(Conversation.tenant_id).where(Conversation.id == conversation_id)
+                            )
+                        if owner != tenant_id:
+                            generation_outcome = "not_found"
+                            yield _sse_json("error", {"error_kind": "not_found"})
+                            return
+                    stream_session = await chat_service.stream_agent(
+                        **stream_kwargs,
+                        tenant_id=tenant_id,
+                        model=agent_entry,
+                        tool_ids=(WEB_SEARCH_TOOL_ID,) if effective_admission.agent_search else (),
+                    )
                 stream_chunks = stream_session.chunks
 
                 async for chunk in stream_chunks:
@@ -657,13 +723,25 @@ async def chat(
                     except Exception:
                         pass
 
+                    # Earlier model calls of an agent run share the request id and
+                    # carry no message link, so feedback still resolves one row.
+                    agent_result = getattr(stream_result, "agent", None)
+                    if agent_result is not None:
+                        try:
+                            for call in agent_result.model_calls[:-1]:
+                                db.add(_agent_call_usage(provider_result, request_id, call))
+                        except Exception:
+                            pass
+
                 # ORQ-44 Stage C: the business transaction committed; the step runs after the stream closes.
                 title_step_ready = is_new_conversation and new_title is not None
 
                 # 3) Done
+                done_extra = {} if agent_result is None else {"agent": _agent_summary(agent_result)}
                 yield _sse_json(
                     "done",
                     {
+                        **done_extra,
                         "request_id": str(request_id),
                         "conversation_id": str(conversation_id),
                         "user_message_id": str(user_msg_id),
@@ -673,6 +751,16 @@ async def chat(
                     },
                 )
 
+            except AgentRunError as e:
+                generation_outcome = "error"
+                yield _sse_json(
+                    "error",
+                    {
+                        "error_kind": f"agent_{e.reason.value}",
+                        "retryable": e.reason is AgentStopReason.busy,
+                    },
+                )
+                return
             except ProviderError as e:
                 generation_outcome = "error"
                 yield _sse_json(

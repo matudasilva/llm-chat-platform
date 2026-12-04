@@ -61,6 +61,8 @@ class ChatAdmission:
     entry: ManualModelEntry | None
     tenant_id: object
     generation: object | None
+    agent: bool = False
+    agent_search: bool = False
 
     @property
     def cache_bypass(self) -> bool:
@@ -77,7 +79,18 @@ def admit_chat_request(payload: ChatRequest, request: Request) -> ChatAdmission:
     entry = catalog.resolve(payload.model_id) if payload.model_id is not None else None
     if payload.model_id is not None and entry is None:
         raise HTTPException(status_code=422, detail="Invalid model selection")
-    return ChatAdmission(configuration, entry, get_tenant_id(), generation)
+    agent = getattr(payload, "agent", False)
+    agent_search = getattr(payload, "agent_search", False)
+    if (agent or agent_search) and not (
+        agent
+        and configuration.agent_mode_enabled
+        and payload.stream
+        and entry is not None
+        and "agent" in entry.supported_roles
+        and (not agent_search or configuration.agent_search_api_key)
+    ):
+        raise HTTPException(status_code=422, detail="Invalid agent request")
+    return ChatAdmission(configuration, entry, get_tenant_id(), generation, agent, agent_search)
 
 
 async def get_chat_db(
@@ -101,7 +114,14 @@ def get_chat_service(admission: ChatAdmission = Depends(admit_chat_request)) -> 
         output_cap=entry.max_output_tokens,
         vertex_enabled=getattr(configuration, "manual_vertex_enabled", False),
     )
+    agent_runtime = None
+    if isinstance(admission, ChatAdmission) and admission.agent:
+        # Imported here so that agent libraries load only for agent requests.
+        from app.infra.agent.factory import build_agent_runtime
+
+        agent_runtime = build_agent_runtime(configuration)
     return ChatService(
+        agent_runtime=agent_runtime,
         provider_resolver=resolver,
         routing_context_builder=build_routing_context_builder(configuration),
         timeout_s=configuration.provider_timeout_s,
@@ -110,6 +130,9 @@ def get_chat_service(admission: ChatAdmission = Depends(admit_chat_request)) -> 
 
 
 async def get_chat_rag_context(payload: ChatRequest, request: Request, admission: ChatAdmission = Depends(admit_chat_request)) -> RagGenerationContext:
+    if isinstance(admission, ChatAdmission) and admission.agent:
+        # Agent requests run without retrieval in this step (ADR-022).
+        return RagGenerationContext()
     configuration = settings if not isinstance(admission, ChatAdmission) else admission.settings
     tenant_id = get_tenant_id() if not isinstance(admission, ChatAdmission) else admission.tenant_id
     c1.bind_scope(lambda: (tenant_id, payload.conversation_id))
