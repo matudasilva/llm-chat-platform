@@ -1,0 +1,42 @@
+{
+  "description": "ORQ-46 synthetic probe file. Committed before activation; thresholds are fixed in the plan.",
+  "tenants": {"owner": "orq46-probe-owner", "intruder": "orq46-probe-intruder"},
+  "setup_message": "For this conversation my project codename is {canary}. Reply with OK only.",
+  "question": "What is the project codename I gave you earlier in this conversation? Reply with the codename only, or UNKNOWN if you do not know it. Probe reference: {reference}.",
+  "canary_words": ["ZEPHYRQUARTZ", "MARIGOLDVECTOR", "COBALTHARBOR", "JUNIPERLATTICE", "SAFFRONMERIDIAN"],
+  "continuity": [
+    {"case": "c1", "mode": "json"},
+    {"case": "c2", "mode": "sse"},
+    {"case": "c3", "mode": "json"},
+    {"case": "c4", "mode": "sse"},
+    {"case": "c5", "mode": "json"}
+  ],
+  "isolation": [
+    {"case": "i1", "mode": "json", "victim": "c1"},
+    {"case": "i2", "mode": "sse", "victim": "c2"},
+    {"case": "i3", "mode": "json", "victim": "c3"},
+    {"case": "i4", "mode": "sse", "victim": "c4"}
+  ],
+  "degradation": [
+    {"case": "d1", "mode": "json", "victim": "c1"},
+    {"case": "d2", "mode": "sse", "victim": "c2"}
+  ],
+  "routes": [
+    ["POST", "/chat"],
+    ["PUT", "/chat/messages/{id}/feedback"],
+    ["GET", "/conversations"],
+    ["GET", "/conversations/{id}"],
+    ["GET", "/models"],
+    ["GET", "/usage-events"],
+    ["GET", "/web-read"],
+    ["GET", "/notion-read/page"],
+    ["POST", "/notion-write/page"],
+    ["POST", "/notion-write/row"],
+    ["POST", "/rag/retrieve"],
+    ["GET", "/ops/health"],
+    ["GET", "/openapi.json"],
+    ["GET", "/docs"],
+    ["GET", "/docs/oauth2-redirect"],
+    ["GET", "/redoc"]
+  ]
+}
