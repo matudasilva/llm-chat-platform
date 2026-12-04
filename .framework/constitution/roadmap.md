@@ -25,7 +25,7 @@ is operational in the deployed backend. RAG moves to a later ORQ with the same s
 | ORQ (provisional) | Title | Hard dependencies |
 |---|---|---|
 | ORQ-46 | RAG & Conversation History Enablement | ORQ-45 |
-| ORQ-47 | Framework-Agnostic Agent Runtime (web search, tool calling, read-only MCP) | ORQ-45 |
+| ORQ-47 | Framework-Agnostic Agent Runtime (web search, tool calling; read-only MCP deferred) | ORQ-45 |
 | ORQ-48 | Document Upload & Agentic RAG | ORQ-46, ORQ-47 |
 | ORQ-49 | Secure Access & Frontend | ORQ-45 |
 | ORQ-50 | Agent Observability & Evaluation | ORQ-47 |
@@ -59,6 +59,12 @@ is operational in the deployed backend. RAG moves to a later ORQ with the same s
    prices and terms verified before its spec; other providers possible later), read-only MCP, and the existing read capabilities only where their
    allowlists are approved. Caps on model calls, tool calls, wall time and cost,
    egress allowlists and a prompt-injection boundary ship with the first integration.
+   **Amendment (2026-12-04, ORQ-47 planning):** read-only MCP, Notion included, is deferred
+   until end-user authentication exists (ORQ-49), because the tenant header is not
+   authenticated. **Pending incorporation:** schedule it after ORQ-49, and re-check the
+   `mcp` version compatibility of any adapter library then. If Deep Agents fails ORQ-47's
+   dependency and tool-allowlist gate, LangChain `create_agent` is the approved alternative
+   behind the same port.
 4. **Observability and evaluation.** OpenTelemetry stays the instrumentation standard.
    Arize Phoenix (local) and NVIDIA NeMo Agent Toolkit are explicit ORQ-50 candidates;
    NeMo adoption is decided there after training results and a bounded evaluation. No LangSmith Plus, no
