@@ -1779,6 +1779,33 @@ CORSMiddleware            (outermost — added last)
 
 **Unaffected:** `/chat` contract and SSE event semantics, `ChatService`, `ProviderPort`/`ResilientProvider`, persistence/transaction boundaries, and `TenantMiddleware`'s own extraction/fallback logic are all unchanged by this addition.
 
+## Addendum — Agent Runtime (ORQ-47, disabled by default)
+
+Decision record: `docs/adr/022-agent-runtime-behind-a-framework-neutral-port.md`.
+
+### Components
+
+* `app/core/domain/agent_runtime.py`: `AgentRuntimePort`, neutral types, limits, stop reasons.
+* `app/infra/agent/`: `create_agent` adapter, model factory, search client and daily quotas.
+  Imported only for agent requests.
+* `ChatService.stream_agent`: renders messages with the existing prompt rendering and returns
+  the plain streaming session shape.
+
+### Request flow
+
+1. Admission refuses an invalid opt-in with 422 before any dependency spends or reads.
+2. History is assembled as for plain chat; retrieval is skipped.
+3. For an existing conversation a short ownership read refuses unknown or foreign ids.
+4. The agent runs outside any database transaction; its output is buffered.
+5. The existing transaction re-checks ownership and persists one user and one assistant
+   message, one usage row linked to the assistant message and one unlinked row per earlier
+   model call, all with the same `request_id`.
+
+### Preserved invariants
+
+`/chat` stays the only write path; `ProviderPort`, plain chat and the SSE event types are
+unchanged; no migration; telemetry stays best-effort; no fallback after emission.
+
 ## Appendices
 
 Detailed execution-level documentation, debugging playbooks, and deep technical references

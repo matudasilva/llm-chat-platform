@@ -2856,3 +2856,23 @@ gate's measurement and result automatically before an infrastructure transition.
 ---
 
 **End of appendix — complements the live LLD document**
+
+---
+
+## Appendix AR — ORQ-47 agent runtime implementation (2026-12-04)
+
+Implementation of ADR-022. Evidence is local and hermetic or against throwaway containers; no
+real model or search provider was called, and nothing was deployed or activated.
+
+* Dependency gate: only `boto3`, `botocore`, `certifi` and the development `httpx` pin changed;
+  25 packages added. Image 392,140,366 to 515,509,774 bytes; median startup to `/health`
+  1230 ms to 1276 ms.
+* Adapter gate: Deep Agents 0.7.44 left `read_file` dispatchable; `create_agent` binds and
+  dispatches only the allowlist.
+* Hermetic suite: 2551 passed, 363 skipped. Two ignored evidence files from earlier ORQs are
+  needed for 78 of those tests and were copied into a temporary clone.
+* Redis quota scripts: `tests/infra/agent/test_quotas.py` with `AGENT_TEST_REDIS_URL`, 16
+  passed.
+* Local end-to-end run (real PostgreSQL, Redis and server; scripted model and search): tool and
+  existing-conversation requests persisted, another tenant was refused, feedback returned 200,
+  and no model call or search followed a client disconnect during the silent period.

@@ -740,6 +740,58 @@ is disabled. Browser access to the backend needs the staging key. Secure fronten
 end-user authentication are a separate roadmap item, not part of this feature.
 
 
+### Agent mode (ORQ-47, disabled by default)
+
+An opt-in `/chat` request can run a bounded tool-using agent behind a framework-neutral port
+(`AgentRuntimePort`, ADR-022; LangChain `create_agent` adapter in `app/infra/agent/`). Plain
+chat is unchanged. It has not been deployed, activated or run against a real model.
+
+**Request.** `{"stream": true, "model_id": "<id>", "agent": true, "agent_search": false}`.
+It is refused with 422, before any spend, unless `AGENT_MODE_ENABLED=true`, the request
+streams, and `model_id` names a catalog entry with both the `chat` and `agent` roles.
+`agent_search` also needs a configured search key.
+
+**Response.** Buffered: one `token` event with the whole answer, then `done` with an `agent`
+object (`stop_reason`, `model_call_count`, tool name, status and latency). Any limit or
+failure before a final answer gives an `error` event with `error_kind` `agent_<reason>` and
+persists nothing. History is included; retrieval, the response cache and provider fallback
+are not used.
+
+**Per-request maximums:** 6 model calls, 6 tool calls, 3 searches, 8,000 characters per tool
+result, 90 s deadline, 120,000 tokens, 30 s per call. At most 2 model calls in flight per
+instance.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AGENT_MODE_ENABLED` | `false` | Master switch |
+| `AGENT_MODEL_PRICES_JSON` | `[]` | `provider`, `model`, `input_usd_per_1m`, `output_usd_per_1m`, `as_of`; no price, no call |
+| `AGENT_DAILY_SPEND_CAP_USD` | `1.0` | Shared UTC-day cap, at most 1 |
+| `AGENT_SEARCH_API_KEY` | unset | Tavily key; search is off without it |
+| `AGENT_SEARCH_DAILY_CAP` | `30` | Shared UTC-day searches, at most 30 |
+
+Each model call reserves its worst-case cost in Redis before it is sent. Missing usage, or
+usage above the reservation, fails the run; excess also disables agent mode for that day.
+Without Redis no call is made.
+
+**Search and your data.** `agent_search` consents to sending any text the model derives from
+the message, the history or earlier results to the search provider: nothing in context is
+guaranteed to stay inside. Queries are limited to 200 characters and screened for common
+secret shapes, which does not catch transformed values. Use no sensitive information. Search
+uses basic depth on one fixed host without redirects or retries. Before activation, verify the
+provider's free monthly credits and disable paid use; if that cannot be confirmed, leave the
+key unset.
+
+**Known ways a limit can be exceeded:**
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Redis data lost or evicted | The day's spend and search counters restart | Provider budget alerts; no paid search on the provider account |
+| Provider bills more than the byte-length bound | One call can pass its reservation | Charged on return; agent mode disabled for the day |
+| Call abandoned at the deadline or on disconnect | It keeps running and is billed | Reservation kept; per-instance in-flight bound |
+| Several instances | The in-flight bound is per instance | Daily caps are shared |
+| Stale price entry | The cap under-counts | `as_of` recorded; re-check before activation |
+| Monthly search credits | 30 a day may not fit a free monthly allowance | Verify before activation; the account must refuse, not charge |
+
 ## Non-Goals
 
 This project intentionally does not:
@@ -863,7 +915,7 @@ Minimal chat frontend delivered in the separate [`llm-chat-platform-web`](../llm
 ### Explicitly Not Implemented
 
 - ML-based routing (logistic regression for cheap-vs-smart model selection; deferred for later implementation)
-- Generic `/chat` tool integration beyond the bounded ORQ-25 RAG context
+- Generic `/chat` tool integration: agent mode (ORQ-47) offers web search only and is disabled by default
 - RAG evaluation harness, golden-set expansion, and contextual-retrieval A/B testing
 - Generic MCP tools runtime (read/write endpoints remain specific)
 - Browser automation
