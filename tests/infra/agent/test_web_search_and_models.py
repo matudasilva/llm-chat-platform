@@ -44,6 +44,9 @@ async def _search(handler):
         "AWS_SECRET_" + "ACCESS_KEY" + "=abc123456",
         "OPENAI_" + "API_KEY" + ": abc123456",
         '{"' + "password" + '": "abc123456"}',
+        "private_" + "key" + "=abc123456",
+        "DB_" + "PASS" + "=abc123456",
+        "Authorization" + ": Basic " + "dXNlcjpwYXNz",
     ],
 )
 def test_prefixed_suffixed_and_quoted_assignments_are_refused(query):
