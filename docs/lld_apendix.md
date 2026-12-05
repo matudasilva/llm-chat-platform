@@ -2889,3 +2889,24 @@ above): four `/chat` agent requests on Bedrock Nemotron Nano 3 30B and Vertex Ge
 Flash-Lite ended in `done` with persisted messages; both search cases made one successful search.
 Estimated cost USD 0.0006. One Nemotron arithmetic answer did not contain the expected number.
 Nothing was deployed or activated.
+
+Redis TLS and dependency reproducibility (2026-12-05). Branch pushed; CI, Guardrails and
+Governance Reconciliation succeeded on `4ee0cf3` (1411 passed, 284 skipped in the CI subset).
+
+* Reproducibility debt recorded by ORQ-46 (installs did not follow the lock, and the lock did not
+  describe the deployed image): resolved on this branch, effective on `main` only after merge.
+  `requirements.txt` applies the lock; all 67 versions of the serving image are in it, plus 25
+  packages the agent runtime adds; the base image is the digest of that build. `make lock-check`
+  regenerates it and a test pins the digest and the files CI and the image install. Not pinned:
+  artifact hashes, `apt-get` packages, test-only tools.
+* Merged with `main` `2ae87f8` in a throwaway clone: 2736 passed, 390 skipped; the 27
+  conversation-history PostgreSQL 16 tests passed.
+* Redis TLS (`REDIS_SSL`): hermetic tests for validation, time bounds and degradation; quota
+  scripts run against a local TLS-only Redis; an image with an unreachable TLS Redis boots,
+  answers `/health` and logs `redis.tls.unavailable`. Not tested against the managed service.
+* Open before any deployment: a stalled name resolution for the Redis host starves the shared
+  resolver threads. With the production event loop and a resolver that never answers, 0.5 pings
+  per second were enough to make lookups of another host fail. The plaintext client resolves the
+  same way. Existing settings only raise the load it tolerates.
+
+Nothing was deployed or activated.
