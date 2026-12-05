@@ -593,6 +593,108 @@ separate operational database role through `DATABASE_URL_OPS`; read failures deg
 history. This feature is independent of document RAG (`CHAT_RAG_AUGMENTATION_ENABLED`) and the
 E-BM25 memory channel (`EBM25_ENABLED`).
 
+#### Deployed state (ORQ-46)
+
+History is **enabled** in the deployed backend since 2026-12-05. The local default stays `false`.
+
+| Item | State |
+|---|---|
+| Serving revision | `llm-chat-platform-00027-jak`, 100% of traffic by name, no tags, maximum 1 instance |
+| Rollback revision | `llm-chat-platform-00025-hif`: history off, rotated key, maximum 1 instance |
+| Application key | Second secret (suffix `-orq46`), version 1; the earlier key version is disabled |
+| History connection | `DATABASE_URL_OPS` secret, version 1, role `chat_ops` (`CONNECTION LIMIT 5`) |
+
+Rollback, which turns history off and keeps the rotated key:
+
+```bash
+gcloud run services update-traffic <service> --region <region> \
+  --to-revisions=llm-chat-platform-00025-hif=100
+```
+
+Never route traffic to `llm-chat-platform-00021-66p` or an earlier revision: they read the
+disabled key and cannot start instances. The service template keeps history enabled after a
+rollback, so the deployment gate below fails until template and serving revision agree again.
+
+Traffic is assigned by revision name: a new revision receives none until it is assigned.
+
+#### Enablement tooling (ORQ-46)
+
+The tooling that enabled it:
+
+| Path | Purpose |
+|---|---|
+| `scripts/chat_ops/preflight.sql` | Read-only database state, `PUBLIC` baseline and connection counts |
+| `scripts/chat_ops/run_preflight.sh` | Runs the preflight from a disposable `psql` container; masks credentials in errors |
+| `scripts/chat_ops/cloud_preflight.py` | Read-only Cloud Run state; `--require-clean-template` fails when a deployment would inherit something other than what is serving |
+| `scripts/chat_ops/connection_budget.py` | Gate: four instances, every limit required, at most 80% of the usable limit |
+| `scripts/chat_ops/provision.sql`, `verify.sql` | Create and verify the read-only `chat_ops` role (`CONNECTION LIMIT 5`) |
+| `scripts/history_probes/run_probes.py` | Activation probes, bounded to 40 requests and USD 1 |
+| `scripts/chat_ops/activate.py` | Operator-run activation and rollback; changes the deployed service only with explicit authorization |
+
+The SQL files need `psql` 15 or later and were tested on PostgreSQL 15 to 18. Without a local
+client, run them from the `pgvector/pgvector:pg16` image with the `PG*` variables passed through
+and `scripts/` mounted read-only.
+
+Before any deployment of the service:
+
+```bash
+python3 scripts/chat_ops/cloud_preflight.py --service <name> --region <region> --require-clean-template
+```
+
+##### Key rotation during activation
+
+The activation already ran; the executor refuses to run again on the current service (history is
+configured and the second secret exists). The behaviour below describes that run and its recovery.
+
+The executor does not add a version to the secret the service currently reads as `latest`: Cloud
+Run resolves environment secrets when an instance starts, so a new version would give instances of
+one revision different keys. It creates a second secret, named after the current one with the
+suffix `-orq46`, lets only the runtime account read it, waits 7 minutes for that grant to
+propagate, and pins its version in every new revision. The old secret's versions are disabled only
+after every revision with traffic or a tag reads the new one. It refuses to start if the second
+secret already exists. Superseded revisions can no longer start instances: never route traffic
+back to them.
+
+After an accepted activation, or a rollback that happened after traffic moved, update the local
+frontend. In your own terminal:
+
+```bash
+gcloud run services describe <service> --region <region> \
+  --format='value(spec.template.spec.containers[0].env)'   # secret name and version of STAGING_KEY
+gcloud secrets versions access <version> --secret=<secret-name>
+```
+
+In `llm-chat-platform-web`, keep `VITE_REQUIRE_STAGING_KEY=true`, open a new browser tab (the
+stored key lasts for the tab session) and enter the value in the staging gate. Do not write the key
+to a file, a log or an issue.
+
+Recovery after a stopped run (`activation.log` in the work directory says which case applies):
+
+| Case | State | Operator action |
+|---|---|---|
+| Stopped before traffic moved, `rolled back and confirmed` | Previous revision serves; current key unchanged | Nothing for the frontend. Delete the unused `-orq46` secret before any other run |
+| Stopped after traffic moved, `rolled back and confirmed` | Rollback revision serves; only the new key works | Update the frontend as above |
+| `ROLLBACK INCOMPLETE`, exit 3, or the executor was killed | Unknown | Read traffic, tags and the `STAGING_KEY` reference of the serving revision; the frontend needs that secret and version. Deploy nothing until the template matches it (`cloud_preflight.py --require-clean-template`). Disable no key version that a revision with traffic or a tag reads |
+
+Known limits:
+
+- Recall with a real model was verified only through the capped `nemotron-nano-3` entry. The
+  default model and its fallback are not verified with history.
+- The serving revision is capped at 1 instance; raising it needs a reviewed change.
+- The history connection limit is 5; beyond it history silently degrades to empty.
+- Redis connectivity is not established: the last recorded failures are from 2026-12-02 and the
+  activation traffic bypassed the cache. The client has no TLS option. Redis recovery and TLS
+  must both be done before agent mode (ORQ-47) is activated.
+- Any `X-Tenant-ID` is accepted from a key holder: operator-only use until end-user
+  authentication exists.
+- The plain application log drops structured extras, so `chat_memory.degraded` carries no
+  `request_id` or reason; it can only be matched to a request by tenant and time.
+- In streaming mode the provider is called before the ownership check, so a rejected
+  cross-tenant request can still incur inference cost.
+- `chat_ops` as provisioned here has no write grant. Enabling `RAG_REQUEST_METRICS_ENABLED`
+  would drop metrics until a reviewed grant is added, and a database where migration
+  `e4b7f21c9a06` already granted one (the local compose setup) fails the privilege check.
+
 Lightweight feedback updates the successful assistant `UsageEvent` through
 `PUT /chat/messages/{message_id}/feedback` with `{"rating":"up"}` or `{"rating":"down"}`.
 The target is tenant-scoped; identical retries are no-ops, and no Conversation or Message is

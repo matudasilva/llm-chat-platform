@@ -2634,4 +2634,225 @@ is the separate T7b record), any deployment or enablement, a CI database job (CI
 `postgres`-marked tests, so the PostgreSQL evidence is local), the permission of the application role
 to invoke the model, and the sidebar showing an upgraded title in a browser.
 
+## Appendix AR — ORQ-46 Conversation History Enablement: local tooling (2026-12-05)
+
+Scope: provisioning, preflight, connection budget and activation probes. No `app/` change, no
+migration, no cloud change, no paid call. Conversation history remains disabled.
+
+Validation:
+
+* PostgreSQL 15, 16, 17 and 18, disposable containers: 27 provisioning and preflight tests on
+  each, executed and not skipped.
+* Preflight wrapper against a disposable server: normal run, wrong password and unknown host;
+  output file mode 0600, host and user masked in errors.
+* Connection budget: four instances minimum, database and application role limits, every input
+  required; a test pins the assumed pool size (15) and single server process.
+* Template gate, read-only on the deployed service before any change: template matches the
+  serving revision.
+* Probe spend bound: public AWS price list (us-east-1, version 20261204184017), priority tier for
+  Nemotron Nano 3, 6 billed attempts per chat request (3 application x 2 SDK). Worst case USD
+  0.0119 per request, 0.262 for 22 and 0.476 for 40; cap USD 1. No paid call made.
+* Hermetic: probe runner, connection budget and Cloud Run report tests; CI subset passing.
+* Real application with the stub provider and a local database: access statuses, cross-tenant
+  not-found shape in both response modes, and degradation after revoking `SELECT`.
+* History isolation tests at the deployed commit `1e08991`: 61 passed.
+* Redis, from deployed logs: cache reads and writes failed because the configured host name did
+  not resolve (last error seen 2026-12-02). The client builds a `redis://` URL only, while the
+  provider documents TLS as mandatory. Open item; not fixable by configuration alone.
+* Before ORQ-47 activation: Redis recovery and TLS support are mandatory prerequisites.
+* The default model and its fallback are not covered by the probes.
+
+Not established: recall with a real model, the deployed PostgreSQL version, role state and
+connection limit, any behaviour of the deployed service with history enabled.
+
+Review: the implementation review was done by a fresh agent of the same provider as the author
+(Codex was unavailable), so its independence is reduced and it is accepted provisionally. A later
+focused Codex review (effective privileges, provisioning and preflight SQL, budget enforcement and
+the template gate) approved after two fixes: the budget accepted three instances, and CREATE on
+system schemas was not checked. It did not repeat the full implementation review.
+
+### AR.1 — Activation executor and first activation attempt (2026-12-05)
+
+`scripts/chat_ops/activate.py` runs the authorized activation and its rollback. It is
+operator-launched and takes database credentials from prompts.
+
+Attempt accounting (operator decision): the run that stopped at the live `chat_ops` check counts as
+attempt 1 of the two allowed by the contract. It had provisioned the role, then was rolled back:
+no revision, key version, traffic change, probe or paid call. The next run is `--attempt 2`, the
+last one. Runs that stopped before any change are not counted. The contract was not modified.
+
+Cause of that stop: a pooled database host was given, and the role connection limit was not
+enforced through it. The executor now refuses pooled hosts.
+
+Signal protection during rollback (commit `0dfe7e3`): before it, a rollback started by an ordinary
+failure could be cut short by Ctrl-C or a hang-up, leaving history enabled in the service
+template. Now every catchable terminating or stopping signal is ignored while rolling back,
+rollback subprocesses run in their own session with default dispositions, failed terminal or log
+writes are tolerated, and handlers are restored afterwards.
+
+Limits: not covered are `SIGKILL`, `SIGSTOP`, program-fault signals, out-of-memory kills, a logout
+that kills the whole session, suspend, power or network loss, a signal sent directly to a
+subprocess, and the instant between a failure and the start of the protection. An interrupt that
+cuts a change short does not wait for that change to finish. There is no distributed recovery:
+if the executor dies, the operator recovers manually.
+
+Validation: ORQ-46 hermetic tests 117 passed; full local suite 2596 passed, 378 skipped. The
+executor has not completed an activation against the cloud.
+
+Review: focused Codex review of this change only; three rounds requested changes (log write
+failure, uncovered signals, ignored dispositions inherited by subprocesses), then approved,
+including a final test-only correction. Contract compliance confirmed by the reviewer.
+
+Open item found here, resolved in AR.2: a rotation failing before traffic moved could leave
+instances of the serving revision with different keys.
+
+### AR.2 — Separate secret for the rotated key (2026-12-05)
+
+Cause: the serving revision reads the key as `latest`. Cloud Run resolves environment secrets at
+instance start and `latest` is the most recently created version, so adding a version split the
+instances of one revision, on failure and briefly on success.
+
+Decision (operator approved): the executor puts the rotated key in a second secret (suffix
+`-orq46`), pinned by version in every new revision; the old secret gets no new version. Rejected:
+republishing the old value (instances started in between keep the new key); pinning the serving
+revision first (adds a revision the contract does not authorize); accepting the risk. No `app/`
+change; the application still reads one `STAGING_KEY`. Same revisions as before: rollback,
+candidate, fault and the never-invoked template restore. The contract is unchanged.
+
+Also: `secretAccessor` on the new secret only for the runtime account; a 7-minute wait for the
+grant (documented as typically 2 minutes, 7 or longer possible); old versions disabled only after
+every revision with traffic or a tag reads the new secret; each new revision and the template gate
+compare the secret name and version, which the Cloud Run report does not.
+
+Dependency check, read-only, before the change: no other service, revision outside this service,
+or job references the key secret; the web client asks for the key at run time and does not know
+the secret name. Cloud Functions and Cloud Build APIs are disabled. Consumers outside these
+sources cannot be ruled out.
+
+Not verified against the cloud: secret creation, the grant, the wait being sufficient, and
+`--update-secrets` replacing an existing reference (the per-revision check stops before traffic
+moves if it does not). Operator procedure and recovery: `README.md`, "Key rotation during
+activation".
+
+Validation and review: ORQ-46 hermetic tests 141 passed; full local suite 2620 passed, 378
+skipped. Focused Codex review of this diff: two rounds requested changes (one finding withdrawn by
+the reviewer, one fixed: a key not read as `latest` is now refused), then approved with contract
+compliance confirmed. The reviewer could not execute tests in its read-only sandbox.
+
+### AR.3 — Activation result: accepted (2026-12-05)
+
+Conversation History Enablement is operational in the deployed backend.
+
+Runs (all operator-launched; times UTC):
+
+| Time | Result | Counted |
+|---|---|---|
+| 15:32, 15:39 | Stopped in preflight, wrong application role; nothing changed | No |
+| 15:46 | Attempt 1: stopped at the live `chat_ops` check (pooled host); rolled back, confirmed 15:52 | Yes |
+| 17:15 | Stopped in preflight, database authentication failed; nothing changed | No |
+| 17:16 | Attempt 2 (last allowed): **ACCEPTED**, final confirmation 18:01 | Yes |
+
+Revisions of the accepted attempt: rollback `00025-hif`; candidate `00027-jak` (serving, 100%);
+fault `00029-hep` (never given traffic, deleted); template restore `00025-2bd` (never invoked).
+Previous revision `00021-66p`: no traffic, reads the disabled key.
+
+Results, from the executor log and probe state:
+
+* `chat_ops` provisioned and verified, connection limit enforced; 1 connection in use after the
+  probes.
+* Connection budget before each step: computed total 117 to 119 against a ceiling of 717.
+* Access checks on every revision with traffic or a tag: 64 checks each, 0 failed.
+* Credential check: no recall and a degradation log with `SELECT` revoked; recall after restore.
+* Continuity 5/5, isolation 4/4, degradation 2/2. Thresholds unchanged.
+* Rollback drill to `00025-hif` and back: passed in both directions.
+* Paid requests: 22 of 40; worst case charged USD 0.262 of 1.
+* Key rotated to the second secret; earlier key version disabled at 17:25.
+
+Read-only checks after the run: traffic, revision and template secret references match; template
+deployment gate exits 0; no error-severity log since the final gate (checked about 20 minutes
+after it); `--plan` refuses a further activation.
+
+Post-activation database preflight (operator-run, read-only, the same day): PostgreSQL 16.16, head
+`e4b7f21c9a06`; `chat_ops` can log in, `CONNECTION LIMIT 5`, no elevated attributes or
+memberships; direct grants are `SELECT` on `conversations` and `messages`, `CONNECT` and `USAGE`
+on `public`; the `PUBLIC` baseline is identical to the pre-activation run and passes. It does not
+repeat the whole-database verification, which ran during the activation.
+
+Operational limits: serving revision capped at 1 instance; `chat_ops` limited to 5 connections;
+traffic pinned by revision name; rollback only to `00025-hif`, never to `00021-66p` or earlier;
+the service still reports the deleted fault revision as latest ready; the executor cannot run
+again on this service. Recall is verified with the capped probe model only. Redis state was not
+observed (the probe traffic bypassed the cache) and the client still has no TLS support.
+
+Not established by this run: the default model and fallback with history, behaviour under load,
+and recovery of the executor from the cases listed in AR.1.
+
+### AR.4 — Dependency audit and suite on reproducible environments (2026-12-05)
+
+Finding: CI and the `Dockerfile` install from `app/requirements.txt` and
+`app/requirements-dev.txt`, not from `app/requirements.lock`.
+
+| Environment | Against the 67 pins of the lock | Full suite | ORQ-46 PostgreSQL 16 tests |
+|---|---|---|---|
+| Local developer environment | 25 equal, 30 different, 12 missing (OpenTelemetry stack included) | 2620 passed, 378 skipped (earlier runs) | Not rerun |
+| Disposable, from the lock | 67 equal | 2620 passed, 378 skipped; CI subset 1432 passed, 276 skipped | 27 passed |
+| Disposable, versions of the deployed image (from its publish log) | 24 equal, 43 different | 2620 passed, 378 skipped | 27 passed |
+
+All on Python 3.13. The two disposable environments add only the test tools; the
+`httpx==0.27.2` pin of `requirements-dev.txt` contradicts the lock and was left out. The lock and
+the declared dependencies were not changed. The 378 skipped tests were not run, except the 27
+listed. CI has not run on the ORQ-46 commits: they are not pushed.
+
+Limitation: a rebuilt image can resolve versions different from the deployed ones, and the lock
+describes neither. Redis client defaults: `rediss://` uses TLS with 5 s timeouts on 8.0.1 (lock)
+and on the deployed version; the application still builds `redis://` only.
+
+### AR.5 — Manual frontend check and evidence gaps (2026-12-05)
+
+Complementary functional validation, reported by the operator with two screenshots: through the
+real frontend, with the rotated key, the model answered a question about the first message of the
+conversation by quoting it. The screenshots do not show the model, tenant or conversation id. It
+does not replace any acceptance criterion and says nothing about unobserved models.
+
+Evidence not available: the contract asks for the retention and access terms of every provider
+that can receive history to be recorded before activation. The providers and their published
+sources were listed before activation, marked as still to be confirmed. No dated record of that
+confirmation exists.
+
+### AR.6 — Provider terms, verified after activation (2026-12-05)
+
+The activation ran **without** a dated confirmation of provider terms. This check was made later,
+on 2026-12-05, from official documentation; it is not evidence of what was confirmed before
+activation. Account-level settings were not inspected.
+
+| Path that can receive history | Published terms | Source |
+|---|---|---|
+| OpenAI Responses, `gpt-4.1-mini` (fallback) | No training unless opted in. Abuse logs up to 30 days, longer in stated cases. `store` defaults to true: response data kept at least 30 days and visible in the account dashboard. The application does not set `store` | https://developers.openai.com/api/docs/guides/your-data ; https://developers.openai.com/api/reference/resources/responses/methods/create |
+| Bedrock Converse, Nemotron Super (default), Nemotron Nano, Nova Micro (us-east-1) | No training, no sharing with model providers. Under the `default` retention mode AWS may retain data for abuse detection; invocation logging is off by default | https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html ; https://aws.amazon.com/bedrock/faqs/ |
+| Vertex, `gemini-3.5-flash-lite` (global) | No training without permission. In-memory cache up to 24 hours. Flagged prompts may be logged up to 90 days with human review, depending on the customer agreement. No data residency on the global endpoint | https://docs.cloud.google.com/vertex-ai/generative-ai/docs/vertex-ai-zero-data-retention ; https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/abuse-monitoring |
+
+Differences from what was listed before activation: OpenAI application-state storage was missing,
+and the Google logging period was not stated. Standing limit: sensitive information must not be
+put in conversations. Changing `store` is an application change, outside ORQ-46.
+
+### AR.7 — Accepted deviation: provider terms (operator, 2026-12-05)
+
+The contract requires provider retention and access terms recorded before activation. History was
+activated without a dated confirmation of them. The operator accepted this deviation on
+2026-12-05, after the fact, together with the conditions of AR.6 (OpenAI default response storage
+included), as a limit of the current environment: personal use, non-sensitive data. This is an
+accepted deviation, not compliance with the original requirement. Remediation is in the roadmap.
+
+### AR.8 — Validation outcome and local closure (2026-12-05)
+
+One independent review of the evidence returned **changes required**, and that verdict stands.
+It passed AC2, AC3 and AC6. AC5, AC7 and AC8 were reviewed as partial; evidence was added
+afterwards and not re-reviewed. **AC1 and AC4 are not met**: no connection-budget observation was
+retained before the rollback drill, nor the per-revision check outputs, and provider terms were not
+confirmed before activation. The operator accepted both deviations on 2026-12-05 and closed
+ORQ-46 locally. This is not compliance with those criteria. Learning registered: capture every
+gate's measurement and result automatically before an infrastructure transition.
+
+---
+
 **End of appendix — complements the live LLD document**

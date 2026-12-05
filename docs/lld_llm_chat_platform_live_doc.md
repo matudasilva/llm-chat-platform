@@ -832,6 +832,13 @@ list, this bounded history is represented in the key. The key also includes boun
 configuration fields described in the cache isolation addendum. The cache is bypassed
 when document RAG or E-BM25 augmentation is enabled.
 
+Deployed state (ORQ-46, 2026-12-05): history is enabled in the deployed backend, read through
+the `chat_ops` role (SELECT on `conversations` and `messages`, `CONNECTION LIMIT 5`) with the
+connection string in a managed secret. The serving revision is capped at one instance. Tenant
+isolation rests on the ownership check and tenant predicate, without RLS, and the tenant header
+is not authenticated. Recall was verified with one capped model only. Evidence and rollback:
+appendix AR.3 and `README.md`, "Conversation history".
+
 ### 15.10 Lightweight chat feedback (ORQ-25)
 
 `PUT /chat/messages/{message_id}/feedback` accepts `rating: "up" | "down"` and updates nullable
