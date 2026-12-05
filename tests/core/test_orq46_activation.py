@@ -86,10 +86,15 @@ class FakeOps:
     def revision(self, name):
         return copy.deepcopy(self.revisions[name])
 
+    def secret_exists(self, secret):
+        return secret in self.versions
+
     def report(self):
         return act.cloud_preflight.report(self.service(), {}, self.revision)
 
     def new_revision(self, what, flags):
+        if self.fail.get("deploy") == what:
+            raise act.Stop(f"{what}: failed")
         if self.fail.get("timeout") == what:
             raise act.ControlTimeout(f"{what}: timed out")
         self.events.append(f"deploy {what}")
@@ -108,6 +113,8 @@ class FakeOps:
             name, reference = values["--update-secrets"].split("=")
             assert "value" not in env.get(name, {}), "secret over a literal"
             secret, version = reference.split(":")
+            if name == "STAGING_KEY":
+                secret = self.fail.get("deploys_wrong_secret", secret)
             env[name] = _secret(name, secret, version)
         body["spec"]["containers"][0]["env"] = list(env.values())
         if "--max-instances" in values:
@@ -140,20 +147,34 @@ class FakeOps:
         return [v for v in self.versions[secret] if (secret, v) not in self.disabled]
 
     def read_secret(self, secret, version):
+        if version == "latest":  # the most recently created, enabled or not
+            version = max(self.versions[secret])
+            if (secret, version) in self.disabled:
+                raise act.Stop("read secret: version is disabled")
         return self.versions[secret][version]
 
     def add_version(self, secret, value):
-        number = len(self.versions[secret]) + 1
-        self.versions[secret][number] = value
+        if self.fail.get("create_secret") == secret:
+            raise act.Stop("create secret: failed")
+        self.events.append(f"add version {secret}")
+        versions = self.versions.setdefault(secret, {})
+        number = len(versions) + 1
+        if self.fail.get("add_version_empty") == secret:
+            raise act.Stop("add secret version: failed")
+        versions[number] = value
         if self.fail.get("add_version") == secret:
             raise act.Stop("add secret version: timed out")
         return number
 
     def disable_version(self, secret, version):
+        self.events.append(f"disable {secret} {version}")
         self.disabled.add((secret, version))
 
     def allow_runtime(self, secret, account):
         assert account == "runtime"
+        if self.fail.get("grant") == secret:
+            raise act.Stop("bind secret accessor: failed")
+        self.events.append(f"grant {secret}")
 
     def sql_file(self, name, extra=None):
         self.events.append(f"sql {name}")
@@ -227,6 +248,22 @@ def _env(revision: dict) -> dict:
     return {item["name"]: item for item in revision["spec"]["containers"][0]["env"]}
 
 
+NEW = "key" + act.NEW_KEY_SUFFIX
+
+
+def _key(body: dict) -> tuple:
+    ref = _env(body)["STAGING_KEY"]["valueFrom"]["secretKeyRef"]
+    return ref["name"], ref["key"]
+
+
+def _old_key_untouched(ops) -> None:
+    """The old secret keeps its single enabled version and every reader sees it."""
+    assert ops.versions["key"] == {1: "old-key"}
+    assert not any(secret == "key" for secret, _ in ops.disabled)
+    assert _key(ops.revisions["prev"]) == _key(ops.template) == ("key", "latest")
+    assert ops.traffic == "prev"
+
+
 def _history_off_and_clean(ops: FakeOps) -> None:
     assert ops.report()["template_clean"] is True
     assert act.HISTORY not in _env(ops.template)
@@ -280,8 +317,7 @@ def test_failed_rollback_revision_leaves_traffic_and_restores_the_template() -> 
     assert act.activate(ops, 1) == 1, ops.events
     assert ops.traffic == "prev" and not ops.tags
     assert ops.report()["template_clean"] is True
-    assert _env(ops.template)["STAGING_KEY"]["valueFrom"]["secretKeyRef"]["key"] == "latest"
-    assert ("key", 1) not in ops.disabled
+    _old_key_untouched(ops)
     assert not any(e.startswith("probe") for e in ops.events)
 
 
@@ -389,10 +425,11 @@ def test_partial_provisioning_leaves_cloud_run_untouched_and_reports_the_role(fa
 
 
 def test_partial_rotation_is_reported() -> None:
-    ops = FakeOps({"add_version": "key"})
+    ops = FakeOps({"add_version": NEW})
     assert act.activate(ops, 1) == 1, ops.events
     _no_cloud_change(ops)
-    assert any("may have been added" in event for event in ops.events)
+    _old_key_untouched(ops)
+    assert any(f"{NEW} may exist, unused" in event for event in ops.events)
 
 
 def test_traffic_change_that_times_out_but_applied_ends_on_the_rollback_revision() -> None:
@@ -648,3 +685,182 @@ def test_main_installs_handlers_for_the_activation_and_restores_them(
     assert code == 1
     assert set(seen.values()) == {act.interrupted}
     assert {number: signal.getsignal(number) for number in act.SHIELDED} == before
+
+
+# -- separate secret for the rotated key ---------------------------------------
+def test_rotation_uses_a_separate_secret_pinned_in_every_new_revision() -> None:
+    ops = FakeOps()
+    assert act.activate(ops, 2) == 0, ops.events
+    assert ops.versions["key"] == {1: "old-key"}  # nothing was ever added to it
+    assert list(ops.versions[NEW]) == [1]
+    new = [body for name, body in ops.revisions.items() if name != "prev"]
+    assert new and all(_key(body) == (NEW, "1") for body in new)
+    assert _key(ops.template) == (NEW, "1")
+    assert ("key", 1) in ops.disabled and (NEW, 1) not in ops.disabled
+    events = ops.events
+    moved = next(i for i, e in enumerate(events) if e.startswith("traffic "))
+    assert events.index(f"grant {NEW}") < events.index("deploy rollback revision") < moved
+    assert moved < events.index("disable key 1")
+
+
+def test_rotation_adds_no_revision_beyond_the_authorized_ones() -> None:
+    ops = FakeOps()
+    assert act.activate(ops, 2) == 0, ops.events
+    assert [e for e in ops.events if e.startswith("deploy ")] == [
+        "deploy rollback revision", "deploy candidate revision", "deploy fault revision",
+        "deploy template restore (never invoked)"]
+
+
+def test_deploy_waits_for_the_access_grant() -> None:
+    ops = FakeOps()
+    times = {}
+    grant, deploy = ops.allow_runtime, ops.new_revision
+
+    def allow(secret, account):
+        times.setdefault(secret, ops.now())
+        grant(secret, account)
+
+    def new_revision(what, flags):
+        times.setdefault(what, ops.now())
+        return deploy(what, flags)
+
+    ops.allow_runtime, ops.new_revision = allow, new_revision
+    assert act.activate(ops, 2) == 0, ops.events
+    assert times["rollback revision"] - times[NEW] >= dt.timedelta(seconds=act.IAM_WAIT_S)
+
+
+@pytest.mark.parametrize("fail,deploys", [
+    ({"create_secret": NEW}, 0),
+    ({"add_version_empty": NEW}, 0),
+    ({"add_version": NEW}, 0),
+    ({"grant": NEW}, 0),
+    ({"deploy": "rollback revision"}, 0),
+    ({"deploys_wrong_secret": "other"}, 2),  # rollback revision, then the template restore
+    ({"access": "rev-1"}, 2),
+])
+def test_rotation_failure_before_traffic_leaves_the_current_key(fail, deploys) -> None:
+    ops = FakeOps(fail)
+    if "deploys_wrong_secret" in fail:
+        # Only the first deployment gets the wrong reference; the restore is correct.
+        deploy = ops.new_revision
+
+        def once(what, flags):
+            name = deploy(what, flags)
+            ops.fail.pop("deploys_wrong_secret", None)
+            return name
+
+        ops.new_revision = once
+    assert act.activate(ops, 2) == 1, ops.events
+    _old_key_untouched(ops)
+    assert not ops.tags and ops.report()["template_clean"] is True
+    assert not any(e.startswith(("traffic ", "probe ")) for e in ops.events)
+    assert sum(e.startswith("deploy ") for e in ops.events) == deploys
+
+
+@pytest.mark.parametrize("fail", [{"traffic_times_out": True}, {"isolation": 3},
+                                  {"access": "rev-1-main"}])
+def test_failure_after_traffic_moved_keeps_the_new_key_only(fail) -> None:
+    ops = FakeOps(fail)
+    if fail.get("access") == "rev-1-main":  # accepted on the tag, refused on the main URL
+        probe = ops.probe
+
+        def main_url_fails(phase, *args, base_url=None, keys=None):
+            if phase == "access" and base_url == "https://svc":
+                return 1
+            return probe(phase, *args, base_url=base_url, keys=keys)
+
+        ops.probe = main_url_fails
+    assert act.activate(ops, 2) == 1, ops.events
+    assert ops.traffic == "rev-1" and _key(ops.revisions["rev-1"]) == (NEW, "1")
+    assert _key(ops.template) == (NEW, "1")
+    assert ("key", 1) in ops.disabled and (NEW, 1) not in ops.disabled
+    assert any(f"now needs secret {NEW}" in event for event in ops.events)
+
+
+def test_old_key_stays_enabled_while_a_tagged_revision_still_reads_it() -> None:
+    ops = FakeOps()
+    set_traffic = ops.set_traffic
+
+    def leaves_a_tag(revision):
+        set_traffic(revision)
+        ops.tags["stray"] = "prev"
+
+    ops.set_traffic = leaves_a_tag
+    assert act.activate(ops, 2) == 3, ops.events
+    assert not any(secret == "key" for secret, _ in ops.disabled)
+    assert any("old key kept enabled" in event for event in ops.events)
+
+
+def test_existing_new_secret_is_refused_before_any_change() -> None:
+    ops = FakeOps()
+    ops.versions[NEW] = {}
+    assert act.activate(ops, 2) == 2, ops.events
+    assert not any(e.startswith(("deploy", "traffic", "grant", "add version", "sql provision"))
+                   for e in ops.events)
+
+
+def test_gate_rejects_a_template_reading_another_secret() -> None:
+    ops = FakeOps()
+    run = act.Activation(ops)
+    ops.template["spec"]["containers"][0]["env"][1] = _secret("STAGING_KEY", "key", "1")
+    ops.revisions["prev"]["spec"]["containers"][0]["env"][1] = _secret("STAGING_KEY", "key", "1")
+    run.gate()
+    ops.template["spec"]["containers"][0]["env"][1] = _secret("STAGING_KEY", "other", "1")
+    with pytest.raises(act.Stop, match="template gate"):
+        run.gate()
+
+
+def test_secret_listing_failure_is_not_read_as_absent(monkeypatch, tmp_path) -> None:
+    results = [subprocess.CompletedProcess([], 0, "projects/p/secrets/key-orq46\n", ""),
+               subprocess.CompletedProcess([], 1, "", "permission denied")]
+    monkeypatch.setattr(act.subprocess, "run", lambda argv, **kwargs: results.pop(0))
+    ops = act.Ops(tmp_path, tmp_path / "spend.json", "app")
+    assert ops.secret_exists("key-orq46") is True
+    with pytest.raises(act.Stop):
+        ops.secret_exists("key-orq46")
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_add_version_creates_a_missing_secret_first(monkeypatch, tmp_path, exists) -> None:
+    """The fake creates secrets implicitly, so the real command sequence is checked here."""
+    commands = []
+
+    def fake(argv, **kwargs):
+        commands.append(argv[2:4])
+        if argv[2] == "describe":
+            return subprocess.CompletedProcess(argv, 0 if exists else 1, "", "NOT_FOUND")
+        return subprocess.CompletedProcess(argv, 0, "projects/p/secrets/s/versions/1", "")
+
+    monkeypatch.setattr(act.subprocess, "run", fake)
+    ops = act.Ops(tmp_path, tmp_path / "spend.json", "app")
+    assert ops.add_version("key-orq46", "value") == 1
+    created = [["create", "key-orq46"]] if not exists else []
+    assert commands == [["describe", "key-orq46"], *created, ["versions", "add"]]
+
+
+@pytest.mark.parametrize("serving,template", [("1", "1"), ("1", "latest"), ("latest", "1")])
+def test_key_not_read_as_latest_is_refused_before_any_change(serving, template) -> None:
+    ops = FakeOps()
+    ops.versions["key"][2] = "newer-key"
+    ops.revisions["prev"]["spec"]["containers"][0]["env"][1] = _secret("STAGING_KEY", "key", serving)
+    ops.template["spec"]["containers"][0]["env"][1] = _secret("STAGING_KEY", "key", template)
+    assert act.activate(ops, 2) == 2, ops.events
+    assert not any(e.startswith(("deploy", "traffic", "grant", "add version", "sql provision"))
+                   for e in ops.events)
+
+
+def test_old_key_checked_is_the_latest_one() -> None:
+    ops = FakeOps()
+    ops.versions["key"][2] = "newer-key"
+    run = act.Activation(ops, 2)
+    run.preconditions()
+    run.rotate()
+    assert run.keys[1] == "newer-key"
+
+
+def test_disabled_latest_version_stops_before_the_new_secret() -> None:
+    ops = FakeOps()
+    ops.versions["key"][2] = "newer-key"
+    ops.disabled.add(("key", 2))
+    assert act.activate(ops, 2) == 1, ops.events
+    assert NEW not in ops.versions and not any(e.startswith("deploy ") for e in ops.events)

@@ -52,6 +52,10 @@ RUN_PROBES = REPO / "scripts" / "history_probes" / "run_probes.py"
 SERVICE, REGION = "llm-chat-platform", "us-central1"
 IMAGE_TAG = "sha-1e08991"
 OPS_SECRET = "DATABASE_URL_OPS"
+# The rotated key goes to its own secret: the one the serving revision reads as
+# `latest` gets no new version, so all its instances keep resolving the same key.
+NEW_KEY_SUFFIX = "-orq46"
+IAM_WAIT_S = 420  # a policy change typically takes 2 minutes, 7 or longer possible
 HISTORY = "CONVERSATION_HISTORY_ENABLED"
 FAULT_URL = "postgresql+asyncpg://fault:fault@127.0.0.1:1/fault"
 OWNER_TENANT = "orq46-probe-owner"
@@ -257,7 +261,7 @@ class Ops:
                              "--filter=state=ENABLED", "--format=value(name)")
         return sorted(int(line.rsplit("/", 1)[-1]) for line in done.stdout.split())
 
-    def read_secret(self, secret: str, version: int) -> str:
+    def read_secret(self, secret: str, version: int | str) -> str:
         value = self._secrets("read secret", "versions", "access", str(version),
                               f"--secret={secret}").stdout.rstrip("\n")
         self.sensitive.append(value)
@@ -276,6 +280,11 @@ class Ops:
     def disable_version(self, secret: str, version: int) -> None:
         self._secrets("disable secret version", "versions", "disable", str(version),
                       f"--secret={secret}", "--quiet")
+
+    def secret_exists(self, secret: str) -> bool:
+        """A failed listing raises: unknown is never read as absent."""
+        done = self._secrets("list secrets", "list", "--format=value(name)")
+        return secret in {line.rsplit("/", 1)[-1] for line in done.stdout.split()}
 
     def allow_runtime(self, secret: str, account: str) -> None:
         self._secrets("bind secret accessor", "add-iam-policy-binding", secret,
@@ -430,7 +439,7 @@ class Activation:
         self.rollback_serves = self.revoked = self.changed = False
         # Set before the call: a failed or timed-out call may still have applied.
         self.role_pending = self.key_pending = False
-        self.staging = ""
+        self.staging = self.new_staging = ""
         self.account = ""
         self.keys = ("", "")
         self.key_version = self.ops_version = self.fault_version = None
@@ -459,11 +468,27 @@ class Activation:
         if not reference:
             raise Stop("STAGING_KEY is not a secret reference")
         self.staging, self.account = reference["name"], spec.get("serviceAccountName", "")
+        # The old key is read as `latest`, so that must be what is serving.
+        if self.key_reference(self.ops.revision(self.previous)) != (self.staging, "latest") \
+                or reference["key"] != "latest":
+            raise Stop("the serving revision and the template must read the key secret as latest")
+        self.new_staging = self.staging + NEW_KEY_SUFFIX
+        if self.ops.secret_exists(self.new_staging):
+            raise Stop(f"secret {self.new_staging} already exists: review and delete it first")
         if not self.account:
             raise Stop("the service has no explicit runtime account")
         if not self.ops.instance_points(None, 7 * 24 * 60):
             raise Stop("the instance metric returns nothing: cannot prove a revision is idle")
         self.ops.log_count(self.previous, 'severity>=DEFAULT', self.ops.now(), self.ops.now())
+
+    @staticmethod
+    def key_reference(body: dict) -> tuple:
+        """(secret name, version) the application key comes from, in a revision or template."""
+        for item in body["spec"]["containers"][0].get("env", []):
+            if item["name"] == "STAGING_KEY":
+                ref = item.get("valueFrom", {}).get("secretKeyRef", {})
+                return ref.get("name"), ref.get("key")
+        return None, None
 
     def budget(self) -> None:
         numbers = self.ops.database_numbers()
@@ -477,18 +502,27 @@ class Activation:
             raise Stop("connection budget does not fit")
 
     def check_revision(self, name: str, *, history: bool, operational: bool) -> None:
-        got = cloud_preflight.describe_revision(self.ops.revision(name))
+        body = self.ops.revision(name)
+        key = self.key_reference(body)
+        if key != (self.new_staging, str(self.key_version)):
+            raise Stop(f"revision {name} does not read the planned key secret and version: {key}")
+        got = cloud_preflight.describe_revision(body)
         pinned = got["secret_references"]
         if (got["max_instances"] != "1"
                 or (got["history_flag"] == "true") != history
                 or got["engines"]["operational"] != operational
                 or got["engines"]["retrieval"] or got["process_override"]
-                or pinned.get("STAGING_KEY") != "pinned"
                 or (operational and pinned.get("DATABASE_URL_OPS") != "pinned")):
             raise Stop(f"revision {name} is not configured as planned: {got}")
 
     def gate(self) -> None:
-        if not self.ops.report()["template_clean"]:
+        report = self.ops.report()
+        # The report only says pinned or latest: the secret's name is compared here.
+        template = self.key_reference(self.ops.service()["spec"]["template"])
+        serving = [self.key_reference(self.ops.revision(name))
+                   for name, entry in report["reachable_revisions"].items()
+                   if entry["percent"] == 100]
+        if not report["template_clean"] or serving != [template]:
             raise Stop("template gate: the template does not match what is serving")
         self.ops.say("template gate: clean")
 
@@ -586,18 +620,19 @@ class Activation:
         self.ops.allow_runtime(OPS_SECRET, self.account)
 
     def rotate(self) -> None:
-        versions = self.ops.enabled_versions(self.staging)
-        if not versions:
-            raise Stop("no enabled key version")
-        old = self.ops.read_secret(self.staging, versions[-1])
+        # Fails if the newest version is disabled: the serving revision would be broken.
+        old = self.ops.read_secret(self.staging, "latest")
         new = secrets.token_urlsafe(32)
         self.keys = (new, old)
         self.changed = self.key_pending = True
-        self.key_version = self.ops.add_version(self.staging, new)
-        self.ops.say(f"STAGING_KEY: new version {self.key_version}")
+        self.key_version = self.ops.add_version(self.new_staging, new)  # creates the secret
+        self.ops.say(f"STAGING_KEY: secret {self.new_staging} version {self.key_version}")
+        self.ops.allow_runtime(self.new_staging, self.account)
+        self.ops.say(f"waiting {IAM_WAIT_S // 60} minutes for the access grant to propagate")
+        self.ops.sleep(IAM_WAIT_S)
         self.rollback = self.ops.new_revision("rollback revision", [
             "--tag=rollback", "--max-instances=1",
-            f"--update-secrets=STAGING_KEY={self.staging}:{self.key_version}"])
+            f"--update-secrets=STAGING_KEY={self.new_staging}:{self.key_version}"])
         self.check_revision(self.rollback, history=False, operational=False)
         self.access(self.rollback, "rollback")
         self.ops.set_traffic(self.rollback)
@@ -607,9 +642,14 @@ class Activation:
         self.gate()
 
     def disable_old_keys(self) -> None:
+        """Only once nothing with traffic or a tag reads the old secret."""
+        reachable = self.ops.report()["reachable_revisions"]
+        old = sorted(name for name in reachable
+                     if self.key_reference(self.ops.revision(name))[0] != self.new_staging)
+        if old or not any(e["percent"] == 100 for e in reachable.values()):
+            raise Stop(f"old key kept enabled: still needed by {old or 'unknown traffic'}")
         for version in self.ops.enabled_versions(self.staging):
-            if version != self.key_version:
-                self.ops.disable_version(self.staging, version)
+            self.ops.disable_version(self.staging, version)
         self.ops.say("old key versions disabled")
 
     def serving_now(self) -> str | None:
@@ -815,13 +855,12 @@ class Activation:
                 OPS_SECRET, self.fault_version))
         if serving:
             attempt("confirm state", lambda: self.confirm(serving))
-        if self.key_pending:
-            say("STAGING_KEY: " + (
-                f"version {self.key_version} was added." if self.key_version is not None
-                else "a new version may have been added; check the latest one."))
-            if not self.rollback_serves:
-                say("The previous revision reads `latest`: new instances require the newest key. "
-                    "Read it from Secret Manager.")
+        if self.key_pending and self.rollback_serves:
+            say(f"STAGING_KEY: the service now needs secret {self.new_staging} version "
+                f"{self.key_version}; update the local frontend.")
+        elif self.key_pending:
+            say(f"STAGING_KEY: no version was added to {self.staging}; the current key stays. "
+                f"Secret {self.new_staging} may exist, unused: delete it before another run.")
         if self.role_pending:
             say("The database role chat_ops may remain, with its grants and an unstored "
                 "password (allowed). A new run resets the password.")
@@ -867,8 +906,8 @@ def activate(ops, attempt: int) -> int:
             ops.say("rolled back and confirmed" if safe else
                     "ROLLBACK INCOMPLETE: do not deploy; recover manually")
             return 1 if safe else 3
-    ops.say(f"ACCEPTED. Candidate serves. New key: STAGING_KEY version {run.key_version}; "
-            "update the local frontend.")
+    ops.say(f"ACCEPTED. Candidate serves. New key: secret {run.new_staging} version "
+            f"{run.key_version}; update the local frontend.")
     return 0
 
 
