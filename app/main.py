@@ -21,6 +21,7 @@ from app.http.middleware.staging_guard import StagingGuardMiddleware
 from app.http.middleware.structured_logging import StructuredJsonLoggingMiddleware
 from app.http.middleware.tenant import TenantContextFilter, TenantMiddleware
 from app.infra.db.session import init_db, close_db
+from app.infra.redis_client import log_tls_readiness
 from app.services.notion_read import NotionReadService
 from app.services.notion_read_client import (
     ControlledNotionReadClient,
@@ -69,6 +70,10 @@ async def lifespan(app: FastAPI):
     logger.info("app starting application")
     app.state.chat_generation = build_chat_generation(settings)
     init_db(app)          # <-- crea engine + sessionmaker en app.state
+
+    # ORQ-47: with TLS on, record whether this instance reaches Redis. Bounded; never blocks boot.
+    if settings.redis_ssl:
+        await log_tls_readiness()
 
     # ORQ-44 Stage C: resolve the one eligible Task Model once; any failure leaves only the
     # deterministic title (Stage A) and never blocks startup.
