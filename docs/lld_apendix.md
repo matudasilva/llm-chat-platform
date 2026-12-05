@@ -2813,6 +2813,22 @@ that can receive history to be recorded before activation. The providers and the
 sources were listed before activation, marked as still to be confirmed. No dated record of that
 confirmation exists.
 
+### AR.6 — Provider terms, verified after activation (2026-12-05)
+
+The activation ran **without** a dated confirmation of provider terms. This check was made later,
+on 2026-12-05, from official documentation; it is not evidence of what was confirmed before
+activation. Account-level settings were not inspected.
+
+| Path that can receive history | Published terms | Source |
+|---|---|---|
+| OpenAI Responses, `gpt-4.1-mini` (fallback) | No training unless opted in. Abuse logs up to 30 days, longer in stated cases. `store` defaults to true: response data kept at least 30 days and visible in the account dashboard. The application does not set `store` | https://developers.openai.com/api/docs/guides/your-data ; https://developers.openai.com/api/reference/resources/responses/methods/create |
+| Bedrock Converse, Nemotron Super (default), Nemotron Nano, Nova Micro (us-east-1) | No training, no sharing with model providers. Under the `default` retention mode AWS may retain data for abuse detection; invocation logging is off by default | https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html ; https://aws.amazon.com/bedrock/faqs/ |
+| Vertex, `gemini-3.5-flash-lite` (global) | No training without permission. In-memory cache up to 24 hours. Flagged prompts may be logged up to 90 days with human review, depending on the customer agreement. No data residency on the global endpoint | https://docs.cloud.google.com/vertex-ai/generative-ai/docs/vertex-ai-zero-data-retention ; https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/abuse-monitoring |
+
+Differences from what was listed before activation: OpenAI application-state storage was missing,
+and the Google logging period was not stated. Standing limit: sensitive information must not be
+put in conversations. Changing `store` is an application change, outside ORQ-46.
+
 ---
 
 **End of appendix — complements the live LLD document**
