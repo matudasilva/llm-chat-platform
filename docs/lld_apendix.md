@@ -2801,6 +2801,18 @@ Limitation: a rebuilt image can resolve versions different from the deployed one
 describes neither. Redis client defaults: `rediss://` uses TLS with 5 s timeouts on 8.0.1 (lock)
 and on the deployed version; the application still builds `redis://` only.
 
+### AR.5 — Manual frontend check and evidence gaps (2026-12-05)
+
+Complementary functional validation, reported by the operator with two screenshots: through the
+real frontend, with the rotated key, the model answered a question about the first message of the
+conversation by quoting it. The screenshots do not show the model, tenant or conversation id. It
+does not replace any acceptance criterion and says nothing about unobserved models.
+
+Evidence not available: the contract asks for the retention and access terms of every provider
+that can receive history to be recorded before activation. The providers and their published
+sources were listed before activation, marked as still to be confirmed. No dated record of that
+confirmation exists.
+
 ---
 
 **End of appendix — complements the live LLD document**
