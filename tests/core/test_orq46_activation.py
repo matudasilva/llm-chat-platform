@@ -117,6 +117,8 @@ class FakeOps:
     def set_traffic(self, revision):
         self.events.append(f"traffic {revision}")
         self.traffic = revision
+        if self.fail.pop("traffic_times_out", None):
+            raise act.ControlTimeout("traffic: timed out")
 
     def remove_tag(self, tag):
         self.tags.pop(tag)
@@ -138,6 +140,8 @@ class FakeOps:
     def add_version(self, secret, value):
         number = len(self.versions[secret]) + 1
         self.versions[secret][number] = value
+        if self.fail.get("add_version") == secret:
+            raise act.Stop("add secret version: timed out")
         return number
 
     def disable_version(self, secret, version):
@@ -162,6 +166,8 @@ class FakeOps:
 
     def check_chat_ops(self, password):
         assert len(password) == 64
+        if self.fail.get("live_check"):
+            raise act.Stop("chat_ops live check failed: limit not enforced")
 
     def ops_url(self, password):
         return f"postgresql+asyncpg://chat_ops:{password}@db/x?ssl=require"
@@ -360,3 +366,48 @@ def test_step_over_thirty_minutes_rolls_back() -> None:
     assert act.activate(ops, 1) == 1, ops.events
     assert any("exceeded 30 minutes" in event for event in ops.events)
     _history_off_and_clean(ops)
+
+
+def _no_cloud_change(ops: FakeOps) -> None:
+    assert not any(e.startswith(("deploy", "traffic")) for e in ops.events)
+    assert ops.traffic == "prev" and ops.report()["template_clean"] is True
+
+
+@pytest.mark.parametrize("fail", [{"live_check": True}, {"add_version": "DATABASE_URL_OPS"}])
+def test_partial_provisioning_leaves_cloud_run_untouched_and_reports_the_role(fail) -> None:
+    ops = FakeOps(fail)
+    assert act.activate(ops, 1) == 1, ops.events
+    _no_cloud_change(ops)
+    assert len(ops.versions["key"]) == 1
+    assert any("chat_ops may remain" in event for event in ops.events)
+
+
+def test_partial_rotation_is_reported() -> None:
+    ops = FakeOps({"add_version": "key"})
+    assert act.activate(ops, 1) == 1, ops.events
+    _no_cloud_change(ops)
+    assert any("may have been added" in event for event in ops.events)
+
+
+def test_traffic_change_that_times_out_but_applied_ends_on_the_rollback_revision() -> None:
+    ops = FakeOps({"traffic_times_out": True})
+    assert act.activate(ops, 1) == 1, ops.events
+    assert ops.traffic == "rev-1"
+    _history_off_and_clean(ops)
+    assert ("key", 1) in ops.disabled
+
+
+@pytest.mark.parametrize("host,refused", [
+    ("ep-a-b-c1-pooler.c-9.region.example.invalid", True),
+    ("ep-a-b-c1.c-9.region.example.invalid", False),
+])
+def test_pooled_database_host_is_refused(monkeypatch, tmp_path, host, refused) -> None:
+    for name, value in (("PGHOST", host), ("PGDATABASE", "d"), ("PGUSER", "u"),
+                        ("PGPASSWORD", "p")):
+        monkeypatch.setenv(name, value)
+    ops = act.Ops(tmp_path, tmp_path / "spend.json", "app")
+    if refused:
+        with pytest.raises(act.Stop, match="pooled host"):
+            ops.ask_database()
+    else:
+        ops.ask_database()

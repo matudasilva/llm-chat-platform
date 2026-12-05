@@ -231,6 +231,10 @@ class Ops:
             if not value:
                 raise Stop(f"{name} is empty")
             self.pg[name] = value
+        # Through a transaction pooler the role's connection limit is not what
+        # limits the application, and the secret would point at the pooler.
+        if self.pg["PGHOST"].split(".")[0].endswith("-pooler"):
+            raise Stop("this is a pooled host: use the direct one (no `-pooler` suffix)")
         self.pg["PGPORT"] = os.environ.get("PGPORT", "5432")
         self.pg["PGSSLMODE"] = os.environ.get("PGSSLMODE", "require")
         self.pg["PGCONNECT_TIMEOUT"] = "15"
@@ -363,6 +367,8 @@ class Activation:
         self.scope = f"a{attempt}c1"
         self.previous = self.rollback = self.candidate = self.fault = None
         self.rollback_serves = self.revoked = self.changed = False
+        # Set before the call: a failed or timed-out call may still have applied.
+        self.role_pending = self.key_pending = False
         self.staging = ""
         self.account = ""
         self.keys = ("", "")
@@ -510,7 +516,7 @@ class Activation:
     # -- steps --------------------------------------------------------------
     def provision(self) -> None:
         password = secrets.token_hex(32)
-        self.changed = True
+        self.changed = self.role_pending = True
         self.ops.sql_file("provision.sql", {"CHAT_OPS_PASSWORD": password})
         self.ops.sql_file("verify.sql")
         self.ops.check_chat_ops(password)
@@ -525,7 +531,7 @@ class Activation:
         old = self.ops.read_secret(self.staging, versions[-1])
         new = secrets.token_urlsafe(32)
         self.keys = (new, old)
-        self.changed = True
+        self.changed = self.key_pending = True
         self.key_version = self.ops.add_version(self.staging, new)
         self.ops.say(f"STAGING_KEY: new version {self.key_version}")
         self.rollback = self.ops.new_revision("rollback revision", [
@@ -536,11 +542,20 @@ class Activation:
         self.ops.set_traffic(self.rollback)
         self.rollback_serves = True
         self.access(self.rollback, None)
+        self.disable_old_keys()
+        self.gate()
+
+    def disable_old_keys(self) -> None:
         for version in self.ops.enabled_versions(self.staging):
             if version != self.key_version:
                 self.ops.disable_version(self.staging, version)
-        self.ops.say("old key version disabled")
-        self.gate()
+        self.ops.say("old key versions disabled")
+
+    def serving_now(self) -> str | None:
+        for target in self.ops.service()["status"].get("traffic", []):
+            if target.get("percent") == 100:
+                return target["revisionName"]
+        return None
 
     def validate_candidate(self) -> None:
         self.candidate = self.ops.new_revision("candidate revision", [
@@ -712,6 +727,13 @@ class Activation:
 
         if self.revoked:
             attempt("restore grant", self.restore_grant)
+        # A traffic change that failed or timed out may still have applied:
+        # what serves is read, not assumed. Anything but the previous revision
+        # means the rotation took effect, so the rollback revision must serve.
+        if self.rollback and not self.rollback_serves:
+            def read_traffic() -> None:
+                self.rollback_serves = self.serving_now() != self.previous
+            attempt("read traffic", read_traffic)
         serving = self.rollback if self.rollback_serves else self.previous
         if self.rollback_serves:
             attempt("traffic to rollback", lambda: self.ops.set_traffic(self.rollback))
@@ -721,8 +743,10 @@ class Activation:
         for tag in tags:
             if tag in ("candidate", "fault") or (tag == "rollback" and not self.rollback_serves):
                 attempt(f"remove tag {tag}", lambda tag=tag: self.ops.remove_tag(tag))
-        if self.key_version is not None or self.candidate:
+        if self.key_pending:
             attempt("restore template", self.restore_template)
+        if self.rollback_serves and self.key_version is not None:
+            attempt("disable old keys", self.disable_old_keys)
         if self.fault:
             attempt("delete fault revision", lambda: self.ops.delete_revision(self.fault))
         if self.fault_version is not None:
@@ -730,10 +754,16 @@ class Activation:
                 OPS_SECRET, self.fault_version))
         if serving:
             attempt("confirm state", lambda: self.confirm(serving))
-        if self.key_version is not None:
-            say(f"The application key is now STAGING_KEY version {self.key_version}.")
+        if self.key_pending:
+            say("STAGING_KEY: " + (
+                f"version {self.key_version} was added." if self.key_version is not None
+                else "a new version may have been added; check the latest one."))
             if not self.rollback_serves:
-                say("The previous revision reads `latest`: new instances require the new key.")
+                say("The previous revision reads `latest`: new instances require the newest key. "
+                    "Read it from Secret Manager.")
+        if self.role_pending:
+            say("The database role chat_ops may remain, with its grants and an unstored "
+                "password (allowed). A new run resets the password.")
         return not problems
 
     def restore_template(self) -> None:
