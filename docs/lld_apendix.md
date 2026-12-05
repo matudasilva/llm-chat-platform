@@ -2843,6 +2843,16 @@ activated without a dated confirmation of them. The operator accepted this devia
 included), as a limit of the current environment: personal use, non-sensitive data. This is an
 accepted deviation, not compliance with the original requirement. Remediation is in the roadmap.
 
+### AR.8 — Validation outcome and local closure (2026-12-05)
+
+One independent review of the evidence returned **changes required**, and that verdict stands.
+It passed AC2, AC3 and AC6. AC5, AC7 and AC8 were reviewed as partial; evidence was added
+afterwards and not re-reviewed. **AC1 and AC4 are not met**: no connection-budget observation was
+retained before the rollback drill, nor the per-revision check outputs, and provider terms were not
+confirmed before activation. The operator accepted both deviations on 2026-12-05 and closed
+ORQ-46 locally. This is not compliance with those criteria. Learning registered: capture every
+gate's measurement and result automatically before an infrastructure transition.
+
 ---
 
 **End of appendix — complements the live LLD document**
