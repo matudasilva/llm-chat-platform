@@ -26,7 +26,7 @@ import pytest
 CONTAINER = os.environ.get("CHAT_OPS_PROVISION_CONTAINER")
 ADMIN_URL = os.environ.get("CHAT_OPS_PROVISION_DATABASE_URL")
 REPO = Path(__file__).resolve().parents[2]
-PASSWORD = "local-test-only"
+PASSWORD = "test"
 TEMPLATE = "orq46_template"
 
 pytestmark = pytest.mark.skipif(
@@ -51,9 +51,9 @@ def _sql(database: str, statement: str) -> str:
     return result.stdout.strip()
 
 
-def _provision(database: str, password: str | None = PASSWORD, user: str = "postgres"):
+def _provision(database: str, secret: str | None = PASSWORD, user: str = "postgres"):
     return _psql(
-        database, "-f", "/work/scripts/chat_ops/provision.sql", password=password, user=user
+        database, "-f", "/work/scripts/chat_ops/provision.sql", password=secret, user=user
     )
 
 
@@ -133,7 +133,7 @@ def test_first_run_and_rerun_pass_full_verification(database) -> None:
     assert "chat_ops verify: PASS" in first.stderr
     assert PASSWORD not in first.stdout + first.stderr
 
-    second = _provision(database, password=None)
+    second = _provision(database, secret=None)
     assert second.returncode == 0, second.stderr
     assert _verify(database).returncode == 0
     assert _sql(database, "SELECT rolconnlimit FROM pg_roles WHERE rolname='chat_ops'") == "5"
@@ -155,7 +155,7 @@ def test_role_can_read_history_and_cannot_write(database) -> None:
 
 def test_creation_without_password_changes_nothing(database) -> None:
     before = _snapshot(database)
-    result = _provision(database, password=None)
+    result = _provision(database, secret=None)
     assert result.returncode != 0
     assert "CHAT_OPS_PASSWORD is required" in result.stderr
     assert _snapshot(database) == before
@@ -167,7 +167,7 @@ def test_missing_grants_are_added_and_reported(database) -> None:
     revoked = _verify(database)
     assert revoked.returncode != 0
     assert "SELECT on table messages" in revoked.stderr
-    assert _provision(database, password=None).returncode == 0
+    assert _provision(database, secret=None).returncode == 0
     assert _verify(database).returncode == 0
 
 
@@ -177,8 +177,11 @@ PUBLIC_CASES = {
     "history-write": "GRANT INSERT ON messages TO PUBLIC",
     "column": "GRANT UPDATE (content) ON messages TO PUBLIC",
     "schema": "GRANT CREATE ON SCHEMA public TO PUBLIC",
+    "system-schema": "GRANT CREATE ON SCHEMA information_schema TO PUBLIC",
     "database": "DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO PUBLIC', "
     "current_database()); END $$",
+    "default-privilege": "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+    "GRANT SELECT ON TABLES TO PUBLIC",
     "security-definer": "CREATE FUNCTION public.elevated() RETURNS int LANGUAGE sql "
     "SECURITY DEFINER AS 'SELECT 1'",
 }
@@ -224,11 +227,45 @@ def test_over_privileged_role_stops_without_changes(database, case) -> None:
     _sql(database, ROLE_CASES[case])
     before = _snapshot(database)
 
-    result = _provision(database, password="a-different-password")
+    result = _provision(database, secret="changeme")
     assert result.returncode != 0
     assert "privileges beyond the contract" in result.stderr
     assert _snapshot(database) == before
     assert _verify(database).returncode != 0
+
+
+def test_preflight_counts_other_roles_for_a_non_superuser(database) -> None:
+    _sql("postgres", "CREATE ROLE orq46_admin LOGIN CREATEROLE")
+    _sql("postgres", "CREATE ROLE orq46_group LOGIN")
+    # A managed database owner can read the migration head; this stand-in is not owner.
+    _sql(database, "GRANT SELECT ON alembic_version TO orq46_admin")
+    holder = subprocess.Popen(
+        ["docker", "exec", CONTAINER, "psql", "-X", "-U", "orq46_group", "-d", database,
+         "-c", "SELECT pg_sleep(8)"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        _sql(database, "SELECT pg_sleep(1.5)")
+        before = _snapshot(database)
+        result = _psql(
+            database, "-f", "/work/scripts/chat_ops/preflight.sql", user="orq46_admin"
+        )
+        assert result.returncode == 0, result.stderr
+        counts = result.stdout.split("this session excluded")[1].split("\n")[3]
+        assert [int(part) for part in counts.split("|")] == [0, 0, 1], result.stdout
+        assert "Baseline held by PUBLIC" in result.stdout
+        assert _snapshot(database) == before
+    finally:
+        holder.wait(timeout=20)
+
+
+def test_preflight_stops_on_an_unknown_application_role(database) -> None:
+    result = _psql(
+        database, "-v", "app_role=orq46_missing", "-f", "/work/scripts/chat_ops/preflight.sql"
+    )
+    assert result.returncode != 0
+    assert "app_role is not a role" in result.stderr
+    assert "connection limits" not in result.stdout
 
 
 def test_non_superuser_administrator_can_provision(database) -> None:

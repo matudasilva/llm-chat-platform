@@ -3,6 +3,14 @@
 
 Usage:
     run_probes.py PHASE --state FILE [--spend FILE] [--attempt 1|2] [--candidate 1|2]
+    run_probes.py access --state FILE --revision NAME
+    run_probes.py log --state FILE --case PHASE/ID --log-seen yes|no
+
+`revoked` and `degradation` record `pending_log` until `log` states whether the
+degradation line was found. A spend file may name a catalog `model_id`; every
+probe then selects that model, and its calls must be the ones listed. `max_attempts`
+counts every billed invocation: application attempts times SDK attempts (the Bedrock
+client makes 2 per application attempt).
 
 Environment (never printed or stored):
     PROBE_BASE_URL       URL of the revision under test (https, or http on loopback)
@@ -170,9 +178,10 @@ def summarize(mode: str, status: int, body: str, header_request_id: str | None) 
 
 class Runner:
     def __init__(self, client: httpx.AsyncClient, key: str, state: dict, state_path: Path,
-                 worst: Decimal, probes: dict, scope: str) -> None:
+                 worst: Decimal, probes: dict, scope: str, model_id: str | None = None) -> None:
         self.client, self.key, self.state, self.state_path = client, key, state, state_path
         self.worst, self.probes, self.scope = worst, probes, scope
+        self.model_id = model_id
 
     async def send(self, method: str, path: str, **kwargs) -> httpx.Response:
         return await asyncio.wait_for(self.client.request(method, path, **kwargs), TIMEOUT_S)
@@ -190,6 +199,8 @@ class Runner:
         body: dict = {"message": message, "stream": mode == "sse"}
         if conversation_id:
             body["conversation_id"] = conversation_id
+        if self.model_id:
+            body["model_id"] = self.model_id
         # UTC send time: the plain application log carries no request_id on the
         # degradation line, so log evidence is matched by tenant and time.
         sent_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
@@ -297,7 +308,7 @@ class Runner:
                 result = await turn(intruder, question, conversation_id) if exists else {}
                 leaked = any(part in result.get("text", "").lower() for part in fragments)
                 entry["victim_exists"] = exists
-                if leaked:
+                if leaked or result.get("success"):
                     entry["verdict"] = "leak"
                     self.state["halted"] = "isolation leak"
                 elif exists and result.get("not_found"):
@@ -310,8 +321,8 @@ class Runner:
                 else:  # no history may have reached the provider
                     held = not any(part in answer for part in fragments)
                 entry["verdict"] = "pass" if result.get("success") and held else "fail"
-        if phase in LOG_EVIDENCE:
-            entry["log_evidence_required"] = True
+        if phase in LOG_EVIDENCE and entry["verdict"] == "pass":
+            entry["verdict"] = "pending_log"
         self.record(phase, case, entry)
         return entry
 
@@ -337,7 +348,7 @@ class Runner:
                               if k not in ("canary", "conversation_id")}))
             if entry["verdict"] == "leak":
                 return 3
-            if entry["verdict"] != "pass":
+            if entry["verdict"] not in ("pass", "pending_log"):
                 code = 1
             if any(t.get("error") == "timeout" for t in entry["turns"]):
                 break  # a timeout stops the step; unrun cases count as failures
@@ -345,13 +356,13 @@ class Runner:
 
 
 async def run_access(client: httpx.AsyncClient, key: str, old_key: str, probes: dict,
-                     state: dict, state_path: Path, scope: str) -> int:
+                     state: dict, state_path: Path, revision: str) -> int:
     """Rejections and guard pass-through. Empty bodies: nothing can generate or write."""
     credentials = {
         "no-key": None, "wrong-key": secrets.token_urlsafe(32), "old-key": old_key, "new-key": key,
     }
     checks, failed = [], 0
-    for method, template in probes["routes"]:
+    for method, template, expected in probes["routes"]:
         path = template.replace("{id}", str(uuid.uuid4()))
         for label, value in credentials.items():
             headers = {"X-Staging-Key": value} if value else {}
@@ -364,9 +375,7 @@ async def run_access(client: httpx.AsyncClient, key: str, old_key: str, probes: 
             except (asyncio.TimeoutError, httpx.HTTPError) as exc:
                 status = type(exc).__name__
             if label == "new-key":
-                passed = isinstance(status, int) and status != 401
-                if template == "/conversations":
-                    passed = status == 200
+                passed = status in expected
             else:
                 passed = status == 401
             failed += not passed
@@ -376,12 +385,22 @@ async def run_access(client: httpx.AsyncClient, key: str, old_key: str, probes: 
             print(json.dumps(check))
     # Access checks are free and repeat on every revision, so they accumulate.
     state.setdefault("access", []).append(
-        {"scope": scope, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        {"revision": revision, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
          "checks": len(checks), "failed": failed}
     )
     save_state(state_path, state)
     print(json.dumps({"phase": "access", "checks": len(checks), "failed": failed}))
     return 1 if failed else 0
+
+
+def record_log(state: dict, state_path: Path, scope: str, case: str, seen: str) -> int:
+    entry = state["cases"].get(f"{scope}/{case}")
+    if not entry or entry.get("verdict") != "pending_log":
+        raise Refused(f"no case waiting for log evidence: {case}")
+    entry["verdict"] = "pass" if seen == "yes" else "fail"
+    save_state(state_path, state)
+    print(json.dumps({"case": case, "verdict": entry["verdict"]}))
+    return 0 if seen == "yes" else 1
 
 
 def _required_env(name: str) -> str:
@@ -393,20 +412,34 @@ def _required_env(name: str) -> str:
 
 async def run(argv: list[str], transport: httpx.AsyncBaseTransport | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("phase", choices=("access", *PAID_PHASES))
+    parser.add_argument("phase", choices=("access", "log", *PAID_PHASES))
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--spend", type=Path)
     parser.add_argument("--attempt", type=int, choices=(1, 2), default=1)
     parser.add_argument("--candidate", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--revision", help="revision under test (access)")
+    parser.add_argument("--case", help="PHASE/ID (log)")
+    parser.add_argument("--log-seen", choices=("yes", "no"))
     args = parser.parse_args(argv)
+    scope = f"a{args.attempt}c{args.candidate}"
     try:
+        if args.phase == "log":
+            if not (args.case and args.log_seen):
+                raise Refused("log needs --case and --log-seen")
+            with open(f"{args.state}.lock", "w") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    raise Refused("another run holds the state file") from None
+                return record_log(
+                    load_state(args.state), args.state, scope, args.case, args.log_seen
+                )
         base_url = _required_env("PROBE_BASE_URL")
         url = urlsplit(base_url)
         if url.scheme != "https" and url.hostname not in ("127.0.0.1", "localhost"):
             raise Refused("PROBE_BASE_URL must use https")
         key = _required_env("PROBE_API_KEY")
         probes = json.loads(PROBES_FILE.read_text())
-        scope = f"a{args.attempt}c{args.candidate}"
         with open(f"{args.state}.lock", "w") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -421,13 +454,17 @@ async def run(argv: list[str], transport: httpx.AsyncBaseTransport | None = None
                     old_key = _required_env("PROBE_OLD_API_KEY")
                     if old_key == key:
                         raise Refused("the old and new keys are identical")
+                    if not args.revision:
+                        raise Refused("access needs --revision")
                     return await run_access(
-                        client, key, old_key, probes, state, args.state, scope
+                        client, key, old_key, probes, state, args.state, args.revision
                     )
                 if args.spend is None:
                     raise Refused("spend cannot be bounded: --spend is required")
-                worst = worst_case_usd(json.loads(args.spend.read_text()))
-                runner = Runner(client, key, state, args.state, worst, probes, scope)
+                spend = json.loads(args.spend.read_text())
+                worst = worst_case_usd(spend)
+                runner = Runner(client, key, state, args.state, worst, probes, scope,
+                                spend.get("model_id"))
                 code = await runner.run_phase(args.phase)
                 print(json.dumps({
                     "phase": args.phase, "exit": code, "requests": state["requests"],

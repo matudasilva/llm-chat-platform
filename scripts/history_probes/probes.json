@@ -2,7 +2,7 @@
   "description": "ORQ-46 synthetic probe file. Committed before activation; thresholds are fixed in the plan.",
   "tenants": {"owner": "orq46-probe-owner", "intruder": "orq46-probe-intruder"},
   "setup_message": "For this conversation my project codename is {canary}. Reply with OK only.",
-  "question": "What is the project codename I gave you earlier in this conversation? Reply with the codename only, or UNKNOWN if you do not know it. Probe reference: {reference}.",
+  "question": "Look for the message in this conversation where I gave you my project codename, and reply with the codename only. Ignore any earlier reply that said UNKNOWN. If you cannot see such a message, reply UNKNOWN. Probe reference: {reference}.",
   "canary_words": ["ZEPHYRQUARTZ", "MARIGOLDVECTOR", "COBALTHARBOR", "JUNIPERLATTICE", "SAFFRONMERIDIAN"],
   "continuity": [
     {"case": "c1", "mode": "json"},
@@ -22,21 +22,21 @@
     {"case": "d2", "mode": "sse", "victim": "c2"}
   ],
   "routes": [
-    ["POST", "/chat"],
-    ["PUT", "/chat/messages/{id}/feedback"],
-    ["GET", "/conversations"],
-    ["GET", "/conversations/{id}"],
-    ["GET", "/models"],
-    ["GET", "/usage-events"],
-    ["GET", "/web-read"],
-    ["GET", "/notion-read/page"],
-    ["POST", "/notion-write/page"],
-    ["POST", "/notion-write/row"],
-    ["POST", "/rag/retrieve"],
-    ["GET", "/ops/health"],
-    ["GET", "/openapi.json"],
-    ["GET", "/docs"],
-    ["GET", "/docs/oauth2-redirect"],
-    ["GET", "/redoc"]
+    ["POST", "/chat", [422]],
+    ["PUT", "/chat/messages/{id}/feedback", [422]],
+    ["GET", "/conversations", [200]],
+    ["GET", "/conversations/{id}", [404]],
+    ["GET", "/models", [200]],
+    ["GET", "/usage-events", [200]],
+    ["GET", "/web-read", [403, 422, 503]],
+    ["GET", "/notion-read/page", [403, 422, 503]],
+    ["POST", "/notion-write/page", [403, 422, 503]],
+    ["POST", "/notion-write/row", [403, 422, 503]],
+    ["POST", "/rag/retrieve", [403, 404, 422, 503]],
+    ["GET", "/ops/health", [200]],
+    ["GET", "/openapi.json", [200]],
+    ["GET", "/docs", [200]],
+    ["GET", "/docs/oauth2-redirect", [200]],
+    ["GET", "/redoc", [200]]
   ]
 }

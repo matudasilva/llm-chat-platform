@@ -89,9 +89,11 @@ BEGIN
         findings := findings || 'CREATE on the current database'::text;
     END IF;
 
+    -- "Any schema" includes the system ones; only per-session temporary
+    -- schemas are skipped (TEMPORARY on the database is baseline).
     SELECT array_agg('CREATE on schema ' || nspname) INTO found
     FROM pg_namespace
-    WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'
+    WHERE nspname !~ '^pg_(toast_)?temp_'
       AND has_schema_privilege(target, oid, 'CREATE');
     findings := findings || coalesce(found, '{}');
 
@@ -120,6 +122,13 @@ BEGIN
                    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER' || maintain)
                OR has_any_column_privilege(target, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
           END;
+    findings := findings || coalesce(found, '{}');
+
+    -- Default privileges for PUBLIC would expose tables created later.
+    SELECT array_agg(DISTINCT 'default privileges for PUBLIC on new tables or sequences'::text)
+    INTO found
+    FROM pg_default_acl d, LATERAL aclexplode(d.defaclacl) AS x
+    WHERE x.grantee = 0 AND d.defaclobjtype IN ('r', 'S');
     findings := findings || coalesce(found, '{}');
 
     -- A SECURITY DEFINER function would act with its owner's rights.
