@@ -289,7 +289,9 @@ docs/
 * APP_ENV: development|production
 * LOG_LEVEL: INFO|DEBUG|...
 * DATABASE_URL: postgresql+asyncpg://...
-* REDIS_URL: redis://... (best-effort non-streaming response cache)
+* REDIS_HOST, REDIS_PORT, REDIS_DB, REDIS_PASSWORD: Redis (best-effort non-streaming response cache; agent quotas, fail-closed)
+* REDIS_SSL: false (default, `redis://`) | true (`rediss://`, certificate and host name verified; startup logs `redis.tls.ready|unavailable`)
+* Known limitation: a stalled Redis name resolution can starve the shared resolver threads and delay other lookups; open remediation before deployment
 * PROVIDER: stub|openai|bedrock
 * PRIMARY_PROVIDER: optional primary provider override; takes precedence over `PROVIDER`
 * FALLBACK_PROVIDER: optional single-hop fallback provider override; takes precedence over `fallback_provider`
