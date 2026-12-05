@@ -2703,9 +2703,41 @@ Review: focused Codex review of this change only; three rounds requested changes
 failure, uncovered signals, ignored dispositions inherited by subprocesses), then approved,
 including a final test-only correction. Contract compliance confirmed by the reviewer.
 
-Open item: if key rotation fails before traffic moves, the previous revision reads the `latest`
-key version, so instances started after the new version was added require a key that clients do
-not have. Not changed; a remediation is pending operator decision.
+Open item found here, resolved in AR.2: a rotation failing before traffic moved could leave
+instances of the serving revision with different keys.
+
+### AR.2 — Separate secret for the rotated key (2026-12-05)
+
+Cause: the serving revision reads the key as `latest`. Cloud Run resolves environment secrets at
+instance start and `latest` is the most recently created version, so adding a version split the
+instances of one revision, on failure and briefly on success.
+
+Decision (operator approved): the executor puts the rotated key in a second secret (suffix
+`-orq46`), pinned by version in every new revision; the old secret gets no new version. Rejected:
+republishing the old value (instances started in between keep the new key); pinning the serving
+revision first (adds a revision the contract does not authorize); accepting the risk. No `app/`
+change; the application still reads one `STAGING_KEY`. Same revisions as before: rollback,
+candidate, fault and the never-invoked template restore. The contract is unchanged.
+
+Also: `secretAccessor` on the new secret only for the runtime account; a 7-minute wait for the
+grant (documented as typically 2 minutes, 7 or longer possible); old versions disabled only after
+every revision with traffic or a tag reads the new secret; each new revision and the template gate
+compare the secret name and version, which the Cloud Run report does not.
+
+Dependency check, read-only, before the change: no other service, revision outside this service,
+or job references the key secret; the web client asks for the key at run time and does not know
+the secret name. Cloud Functions and Cloud Build APIs are disabled. Consumers outside these
+sources cannot be ruled out.
+
+Not verified against the cloud: secret creation, the grant, the wait being sufficient, and
+`--update-secrets` replacing an existing reference (the per-revision check stops before traffic
+moves if it does not). Operator procedure and recovery: `README.md`, "Key rotation during
+activation".
+
+Validation and review: ORQ-46 hermetic tests 141 passed; full local suite 2620 passed, 378
+skipped. Focused Codex review of this diff: two rounds requested changes (one finding withdrawn by
+the reviewer, one fixed: a key not read as `latest` is now refused), then approved with contract
+compliance confirmed. The reviewer could not execute tests in its read-only sandbox.
 
 ---
 

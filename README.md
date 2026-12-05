@@ -605,6 +605,7 @@ History is **not enabled** in the deployed backend. The tooling to enable it is:
 | `scripts/chat_ops/connection_budget.py` | Gate: four instances, every limit required, at most 80% of the usable limit |
 | `scripts/chat_ops/provision.sql`, `verify.sql` | Create and verify the read-only `chat_ops` role (`CONNECTION LIMIT 5`) |
 | `scripts/history_probes/run_probes.py` | Activation probes, bounded to 40 requests and USD 1 |
+| `scripts/chat_ops/activate.py` | Operator-run activation and rollback; changes the deployed service only with explicit authorization |
 
 The SQL files need `psql` 15 or later and were tested on PostgreSQL 15 to 18. Without a local
 client, run them from the `pgvector/pgvector:pg16` image with the `PG*` variables passed through
@@ -615,6 +616,38 @@ Before any deployment of the service:
 ```bash
 python3 scripts/chat_ops/cloud_preflight.py --service <name> --region <region> --require-clean-template
 ```
+
+##### Key rotation during activation
+
+The executor does not add a version to the secret the service currently reads as `latest`: Cloud
+Run resolves environment secrets when an instance starts, so a new version would give instances of
+one revision different keys. It creates a second secret, named after the current one with the
+suffix `-orq46`, lets only the runtime account read it, waits 7 minutes for that grant to
+propagate, and pins its version in every new revision. The old secret's versions are disabled only
+after every revision with traffic or a tag reads the new one. It refuses to start if the second
+secret already exists. Superseded revisions can no longer start instances: never route traffic
+back to them.
+
+After an accepted activation, or a rollback that happened after traffic moved, update the local
+frontend. In your own terminal:
+
+```bash
+gcloud run services describe <service> --region <region> \
+  --format='value(spec.template.spec.containers[0].env)'   # secret name and version of STAGING_KEY
+gcloud secrets versions access <version> --secret=<secret-name>
+```
+
+In `llm-chat-platform-web`, keep `VITE_REQUIRE_STAGING_KEY=true`, open a new browser tab (the
+stored key lasts for the tab session) and enter the value in the staging gate. Do not write the key
+to a file, a log or an issue.
+
+Recovery after a stopped run (`activation.log` in the work directory says which case applies):
+
+| Case | State | Operator action |
+|---|---|---|
+| Stopped before traffic moved, `rolled back and confirmed` | Previous revision serves; current key unchanged | Nothing for the frontend. Delete the unused `-orq46` secret before any other run |
+| Stopped after traffic moved, `rolled back and confirmed` | Rollback revision serves; only the new key works | Update the frontend as above |
+| `ROLLBACK INCOMPLETE`, exit 3, or the executor was killed | Unknown | Read traffic, tags and the `STAGING_KEY` reference of the serving revision; the frontend needs that secret and version. Deploy nothing until the template matches it (`cloud_preflight.py --require-clean-template`). Disable no key version that a revision with traffic or a tag reads |
 
 Known limits:
 
