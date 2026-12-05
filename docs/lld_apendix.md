@@ -2739,6 +2739,48 @@ skipped. Focused Codex review of this diff: two rounds requested changes (one fi
 the reviewer, one fixed: a key not read as `latest` is now refused), then approved with contract
 compliance confirmed. The reviewer could not execute tests in its read-only sandbox.
 
+### AR.3 — Activation result: accepted (2026-12-05)
+
+Conversation History Enablement is operational in the deployed backend.
+
+Runs (all operator-launched; times UTC):
+
+| Time | Result | Counted |
+|---|---|---|
+| 15:32, 15:39 | Stopped in preflight, wrong application role; nothing changed | No |
+| 15:46 | Attempt 1: stopped at the live `chat_ops` check (pooled host); rolled back, confirmed 15:52 | Yes |
+| 17:15 | Stopped in preflight, database authentication failed; nothing changed | No |
+| 17:16 | Attempt 2 (last allowed): **ACCEPTED**, final confirmation 18:01 | Yes |
+
+Revisions of the accepted attempt: rollback `00025-hif`; candidate `00027-jak` (serving, 100%);
+fault `00029-hep` (never given traffic, deleted); template restore `00025-2bd` (never invoked).
+Previous revision `00021-66p`: no traffic, reads the disabled key.
+
+Results, from the executor log and probe state:
+
+* `chat_ops` provisioned and verified, connection limit enforced; 1 connection in use after the
+  probes.
+* Connection budget before each step: computed total 117 to 119 against a ceiling of 717.
+* Access checks on every revision with traffic or a tag: 64 checks each, 0 failed.
+* Credential check: no recall and a degradation log with `SELECT` revoked; recall after restore.
+* Continuity 5/5, isolation 4/4, degradation 2/2. Thresholds unchanged.
+* Rollback drill to `00025-hif` and back: passed in both directions.
+* Paid requests: 22 of 40; worst case charged USD 0.262 of 1.
+* Key rotated to the second secret; earlier key version disabled at 17:25.
+
+Read-only checks after the run: traffic, revision and template secret references match; template
+deployment gate exits 0; no error-severity log since the final gate (checked about 20 minutes
+after it); `--plan` refuses a further activation.
+
+Operational limits: serving revision capped at 1 instance; `chat_ops` limited to 5 connections;
+traffic pinned by revision name; rollback only to `00025-hif`, never to `00021-66p` or earlier;
+the service still reports the deleted fault revision as latest ready; the executor cannot run
+again on this service. Recall is verified with the capped probe model only. Redis state was not
+observed (the probe traffic bypassed the cache) and the client still has no TLS support.
+
+Not established by this run: the default model and fallback with history, behaviour under load,
+and recovery of the executor from the cases listed in AR.1.
+
 ---
 
 **End of appendix — complements the live LLD document**

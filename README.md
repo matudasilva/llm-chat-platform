@@ -593,9 +593,33 @@ separate operational database role through `DATABASE_URL_OPS`; read failures deg
 history. This feature is independent of document RAG (`CHAT_RAG_AUGMENTATION_ENABLED`) and the
 E-BM25 memory channel (`EBM25_ENABLED`).
 
+#### Deployed state (ORQ-46)
+
+History is **enabled** in the deployed backend since 2026-12-05. The local default stays `false`.
+
+| Item | State |
+|---|---|
+| Serving revision | `llm-chat-platform-00027-jak`, 100% of traffic by name, no tags, maximum 1 instance |
+| Rollback revision | `llm-chat-platform-00025-hif`: history off, rotated key, maximum 1 instance |
+| Application key | Second secret (suffix `-orq46`), version 1; the earlier key version is disabled |
+| History connection | `DATABASE_URL_OPS` secret, version 1, role `chat_ops` (`CONNECTION LIMIT 5`) |
+
+Rollback, which turns history off and keeps the rotated key:
+
+```bash
+gcloud run services update-traffic <service> --region <region> \
+  --to-revisions=llm-chat-platform-00025-hif=100
+```
+
+Never route traffic to `llm-chat-platform-00021-66p` or an earlier revision: they read the
+disabled key and cannot start instances. The service template keeps history enabled after a
+rollback, so the deployment gate below fails until template and serving revision agree again.
+
+Traffic is assigned by revision name: a new revision receives none until it is assigned.
+
 #### Enablement tooling (ORQ-46)
 
-History is **not enabled** in the deployed backend. The tooling to enable it is:
+The tooling that enabled it:
 
 | Path | Purpose |
 |---|---|
@@ -618,6 +642,9 @@ python3 scripts/chat_ops/cloud_preflight.py --service <name> --region <region> -
 ```
 
 ##### Key rotation during activation
+
+The activation already ran; the executor refuses to run again on the current service (history is
+configured and the second secret exists). The behaviour below describes that run and its recovery.
 
 The executor does not add a version to the secret the service currently reads as `latest`: Cloud
 Run resolves environment secrets when an instance starts, so a new version would give instances of
@@ -651,11 +678,15 @@ Recovery after a stopped run (`activation.log` in the work directory says which 
 
 Known limits:
 
-- The validation probes use the capped `nemotron-nano-3` entry. The default model and its
-  fallback are not verified with history.
-- Redis is unreachable from the deployed service and the client has no TLS option. Both must be
-  fixed before agent mode (ORQ-47) is activated.
-- Recall with a real model has not been verified.
+- Recall with a real model was verified only through the capped `nemotron-nano-3` entry. The
+  default model and its fallback are not verified with history.
+- The serving revision is capped at 1 instance; raising it needs a reviewed change.
+- The history connection limit is 5; beyond it history silently degrades to empty.
+- Redis connectivity is not established: the last recorded failures are from 2026-12-02 and the
+  activation traffic bypassed the cache. The client has no TLS option. Redis recovery and TLS
+  must both be done before agent mode (ORQ-47) is activated.
+- Any `X-Tenant-ID` is accepted from a key holder: operator-only use until end-user
+  authentication exists.
 - The plain application log drops structured extras, so `chat_memory.degraded` carries no
   `request_id` or reason; it can only be matched to a request by tenant and time.
 - In streaming mode the provider is called before the ownership check, so a rejected

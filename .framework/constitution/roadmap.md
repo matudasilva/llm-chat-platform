@@ -16,6 +16,10 @@ track below; the 2026-11-29 section is kept as history. Numbers are provisional 
 claimed by `fw-plan` only when each ORQ opens. Nothing here authorizes implementation,
 dependency installation, paid calls or production activation.
 
+**Amendment (2026-12-05, ORQ-46):** ORQ-46 was reduced to Conversation History Enablement, which
+is operational in the deployed backend. RAG moves to a later ORQ with the same safeguards (see
+§Independent roadmap items).
+
 ### Reuse-first daily-use track — registered 2026-12-04
 
 | ORQ (provisional) | Title | Hard dependencies |
@@ -971,15 +975,13 @@ CO2e) this phase depends on.
 
 ## Independent roadmap items (registered 2026-12-02)
 
-- **Verify Neon connection limit against the Cloud Run scale.** Planned in ORQ-46 (2026-12-04). The backend scales to 3 instances with a pool of 15 connections each (up to 45). Confirm the Neon plan's connection limit and adjust scale or pool if needed. Registered from ORQ-44 (2026-12-02); not checked from here (no Neon console access).
+- **Verify Neon connection limit against the Cloud Run scale — checked by ORQ-46 (2026-12-05).** `max_connections` 901, 4 reserved; the computed budget (about 120) is within the 80% ceiling (717). No pool change. The serving revision is capped at 1 instance; raising it needs a reviewed change.
 - **Amazon Nova Micro rates verified (2026-12-02).** The AWS Bedrock price list for `us-east-1` (offer published 2026-12-01) gives USD 0.000035 per 1K input tokens and USD 0.00014 per 1K output tokens, matching the P5 record (USD 0.035 and USD 0.14 per 1M). Source: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-east-1/index.json
-- **Conversation continuity is not active in the deployed backend (pre-existing).** Planned as the first block of ORQ-46 (2026-12-04). `CONVERSATION_HISTORY_ENABLED` is unset in Cloud Run (default `False`), so the model receives only the current message. Found during ORQ-44 smoke testing (2026-12-02); not caused by ORQ-44. Pending work, planned as the initial block of the next RAG-related ORQ:
-  - Provisioning of the operational PostgreSQL role with least privilege.
-  - Configuration of `DATABASE_URL_OPS` as a managed secret (without it the history read fails and degrades to empty memory).
-  - Activation of `CONVERSATION_HISTORY_ENABLED`.
-  - End-to-end conversation continuity validation in Cloud Run.
+- **Conversation continuity — operational since 2026-12-05 (ORQ-46).** `chat_ops` role, `DATABASE_URL_OPS` secret and history flag are active; continuity, isolation and degradation probes passed. Limits and rollback: `docs/lld_apendix.md` AR.3. Not covered: the default model and its fallback with history.
+- **RAG enablement (moved out of ORQ-46).** Pending a later ORQ with the same safeguards: corpus scope decision, operational thresholds before measuring, inherited ORQ-37 gates, explicit approval and rollback.
 - **Usage-events audit endpoint is not tenant-scoped (pre-existing).** `GET /usage-events` lists events across tenants: the `usage_events` table has no tenant column, and the staging key is the only gate. Found during ORQ-44 smoke testing (2026-12-02). Decide the tenant model for audit reads before any exposure beyond staging.
-- **Redis cache write errors in Cloud Run logs (pre-existing).** Planned in ORQ-46 (2026-12-04). `chat_response_cache.set` logs a connection traceback when Redis is unreachable from the service; chat requests still succeed. Verify the Redis endpoint and credentials for the service.
+- **Redis connectivity and TLS (open; mandatory before ORQ-47 activation).** Diagnosed by ORQ-46: the configured host name did not resolve (last error seen 2026-12-02) and the client builds `redis://` only, while the provider requires TLS. Both recovery and TLS support are prerequisites of activating agent mode.
+- **Technical debt: service account least privilege (registered 2026-12-05, ORQ-46).** Review the accounts used by the deployed services and grant each only the permissions it needs.
 - **Secure frontend deployment and end-user authentication.** Planned as ORQ-49 (2026-12-04). Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
 
 ## Open decisions
