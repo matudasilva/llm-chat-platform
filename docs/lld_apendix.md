@@ -2634,4 +2634,43 @@ is the separate T7b record), any deployment or enablement, a CI database job (CI
 `postgres`-marked tests, so the PostgreSQL evidence is local), the permission of the application role
 to invoke the model, and the sidebar showing an upgraded title in a browser.
 
+## Appendix AR — ORQ-46 Conversation History Enablement: local tooling (2026-12-05)
+
+Scope: provisioning, preflight, connection budget and activation probes. No `app/` change, no
+migration, no cloud change, no paid call. Conversation history remains disabled.
+
+Validation:
+
+* PostgreSQL 15, 16, 17 and 18, disposable containers: 27 provisioning and preflight tests on
+  each, executed and not skipped.
+* Preflight wrapper against a disposable server: normal run, wrong password and unknown host;
+  output file mode 0600, host and user masked in errors.
+* Connection budget: four instances minimum, database and application role limits, every input
+  required; a test pins the assumed pool size (15) and single server process.
+* Template gate, read-only on the deployed service before any change: template matches the
+  serving revision.
+* Probe spend bound: public AWS price list (us-east-1, version 20261204184017), priority tier for
+  Nemotron Nano 3, 6 billed attempts per chat request (3 application x 2 SDK). Worst case USD
+  0.0119 per request, 0.262 for 22 and 0.476 for 40; cap USD 1. No paid call made.
+* Hermetic: probe runner, connection budget and Cloud Run report tests; CI subset passing.
+* Real application with the stub provider and a local database: access statuses, cross-tenant
+  not-found shape in both response modes, and degradation after revoking `SELECT`.
+* History isolation tests at the deployed commit `1e08991`: 61 passed.
+* Redis, from deployed logs: cache reads and writes failed because the configured host name did
+  not resolve (last error seen 2026-12-02). The client builds a `redis://` URL only, while the
+  provider documents TLS as mandatory. Open item; not fixable by configuration alone.
+* Before ORQ-47 activation: Redis recovery and TLS support are mandatory prerequisites.
+* The default model and its fallback are not covered by the probes.
+
+Not established: recall with a real model, the deployed PostgreSQL version, role state and
+connection limit, any behaviour of the deployed service with history enabled.
+
+Review: the implementation review was done by a fresh agent of the same provider as the author
+(Codex was unavailable), so its independence is reduced and it is accepted provisionally. A later
+focused Codex review (effective privileges, provisioning and preflight SQL, budget enforcement and
+the template gate) approved after two fixes: the budget accepted three instances, and CREATE on
+system schemas was not checked. It did not repeat the full implementation review.
+
+---
+
 **End of appendix — complements the live LLD document**

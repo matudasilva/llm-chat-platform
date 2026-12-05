@@ -593,6 +593,44 @@ separate operational database role through `DATABASE_URL_OPS`; read failures deg
 history. This feature is independent of document RAG (`CHAT_RAG_AUGMENTATION_ENABLED`) and the
 E-BM25 memory channel (`EBM25_ENABLED`).
 
+#### Enablement tooling (ORQ-46)
+
+History is **not enabled** in the deployed backend. The tooling to enable it is:
+
+| Path | Purpose |
+|---|---|
+| `scripts/chat_ops/preflight.sql` | Read-only database state, `PUBLIC` baseline and connection counts |
+| `scripts/chat_ops/run_preflight.sh` | Runs the preflight from a disposable `psql` container; masks credentials in errors |
+| `scripts/chat_ops/cloud_preflight.py` | Read-only Cloud Run state; `--require-clean-template` fails when a deployment would inherit something other than what is serving |
+| `scripts/chat_ops/connection_budget.py` | Gate: four instances, every limit required, at most 80% of the usable limit |
+| `scripts/chat_ops/provision.sql`, `verify.sql` | Create and verify the read-only `chat_ops` role (`CONNECTION LIMIT 5`) |
+| `scripts/history_probes/run_probes.py` | Activation probes, bounded to 40 requests and USD 1 |
+
+The SQL files need `psql` 15 or later and were tested on PostgreSQL 15 to 18. Without a local
+client, run them from the `pgvector/pgvector:pg16` image with the `PG*` variables passed through
+and `scripts/` mounted read-only.
+
+Before any deployment of the service:
+
+```bash
+python3 scripts/chat_ops/cloud_preflight.py --service <name> --region <region> --require-clean-template
+```
+
+Known limits:
+
+- The validation probes use the capped `nemotron-nano-3` entry. The default model and its
+  fallback are not verified with history.
+- Redis is unreachable from the deployed service and the client has no TLS option. Both must be
+  fixed before agent mode (ORQ-47) is activated.
+- Recall with a real model has not been verified.
+- The plain application log drops structured extras, so `chat_memory.degraded` carries no
+  `request_id` or reason; it can only be matched to a request by tenant and time.
+- In streaming mode the provider is called before the ownership check, so a rejected
+  cross-tenant request can still incur inference cost.
+- `chat_ops` as provisioned here has no write grant. Enabling `RAG_REQUEST_METRICS_ENABLED`
+  would drop metrics until a reviewed grant is added, and a database where migration
+  `e4b7f21c9a06` already granted one (the local compose setup) fails the privilege check.
+
 Lightweight feedback updates the successful assistant `UsageEvent` through
 `PUT /chat/messages/{message_id}/feedback` with `{"rating":"up"}` or `{"rating":"down"}`.
 The target is tenant-scoped; identical retries are no-ops, and no Conversation or Message is
