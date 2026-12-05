@@ -507,6 +507,21 @@ activated.
 
 **Note:** ML-based routing (logistic regression for cheap-vs-smart model selection) is deferred. The current runtime uses only the heuristic routing seam with `static` as the default policy.
 
+### Redis over TLS
+
+`REDIS_SSL=false` (default) connects with `redis://`, as local development does.
+`REDIS_SSL=true` connects with `rediss://`: the certificate chain and the host name
+are always verified and no setting disables that. `REDIS_PASSWORD` may contain any
+character. Client defaults apply: 5 s to connect, 5 s per response, no retry. The
+response cache stays best-effort and agent budgets stay fail-closed. With TLS on,
+startup pings Redis once (at most 5 s) and logs `redis.tls.ready` or
+`redis.tls.unavailable`; it never stops startup.
+
+Known limitation, present with and without TLS: if name resolution for the Redis
+host stalls (as opposed to failing), abandoned lookups accumulate and delay every
+other lookup, the database included. It must be remediated before this build is
+deployed. TLS to Redis has been tested locally only.
+
 ## Migrations
 
 ```bash
@@ -539,7 +554,8 @@ python -m pytest -q \
   tests/api/test_request_size_limit.py \
   tests/api/test_structured_logging.py \
   tests/api/test_orq47_agent_chat.py \
-  tests/infra/agent
+  tests/infra/agent \
+  tests/infra/test_redis_tls.py
 ```
 
 * Default Docker build validation:
