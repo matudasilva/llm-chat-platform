@@ -4,7 +4,12 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import importlib.util
+import json
+import os
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -178,7 +183,7 @@ class FakeOps:
         if phase == "access":
             return 1 if self.fail.get("access") == options["--revision"] else 0
         if phase == "log":
-            entry = self.state["cases"][f"a1c1/{options['--case']}"]
+            entry = self.state["cases"][f"a{options['--attempt']}c1/{options['--case']}"]
             entry["verdict"] = "pass" if options["--log-seen"] == "yes" else "fail"
             return 0 if entry["verdict"] == "pass" else 1
         self.events.append(f"probe {phase}")
@@ -199,7 +204,8 @@ class FakeOps:
                 self.turns.append((self.clock, broken))
                 self.state["requests"] += 1
             verdict = "pending_log" if phase in ("revoked", "degradation") else "pass"
-            self.state["cases"][f"a1c1/{phase}/{case}"] = {"verdict": verdict, "turns": sent}
+            scope = f"a{options['--attempt']}c1"
+            self.state["cases"][f"{scope}/{phase}/{case}"] = {"verdict": verdict, "turns": sent}
         return self.fail.get(phase, 0)
 
     def probe_state(self):
@@ -411,3 +417,234 @@ def test_pooled_database_host_is_refused(monkeypatch, tmp_path, host, refused) -
             ops.ask_database()
     else:
         ops.ask_database()
+
+
+def test_second_attempt_records_and_judges_its_own_cases() -> None:
+    ops = FakeOps()
+    assert act.activate(ops, 2) == 0, ops.events
+    assert ops.state["cases"] and all(key.startswith("a2c1/") for key in ops.state["cases"])
+
+
+# -- signals during a rollback ------------------------------------------------
+TERMINAL_SIGNALS = ["SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM", "SIGTSTP", "SIGTTIN",
+                    "SIGTTOU", "SIGUSR1", "SIGALRM", "SIGPIPE", "SIGPWR", "SIGXCPU",
+                    "SIGVTALRM", "SIGRTMIN"]
+
+
+def _operator_handler(signum, frame):
+    """What the executor installs: ignore any repeat, then interrupt."""
+    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
+@pytest.fixture
+def handlers():
+    """Every signal used below raises instead of killing or stopping pytest."""
+    numbers = [getattr(signal, name) for name in TERMINAL_SIGNALS + ["SIGUSR2"]]
+    previous = {number: signal.signal(number, _operator_handler) for number in numbers}
+    yield
+    for number, handler in previous.items():
+        signal.signal(number, handler)
+
+
+class Signalled(FakeOps):
+    """Sends a signal at every rollback action, and optionally during the run."""
+
+    def __init__(self, name: str, fail: dict, during_run: str | None = None) -> None:
+        super().__init__(fail)
+        self.number, self.during_run = getattr(signal, name), during_run
+        self.rolling_back, self.sent = False, 0
+
+    def say(self, text):
+        super().say(text)
+        self.rolling_back = self.rolling_back or text.startswith("STOP")
+
+    def _signal(self):
+        if self.rolling_back:
+            self.sent += 1
+            os.kill(os.getpid(), self.number)
+
+    def set_traffic(self, revision):
+        self._signal()
+        super().set_traffic(revision)
+
+    def remove_tag(self, tag):
+        self._signal()
+        super().remove_tag(tag)
+
+    def new_revision(self, what, flags):
+        self._signal()
+        return super().new_revision(what, flags)
+
+    def sleep(self, seconds):
+        self._signal()
+        super().sleep(seconds)
+
+    def probe(self, phase, *args, **kwargs):
+        if phase == self.during_run:
+            os.kill(os.getpid(), self.number)
+        return super().probe(phase, *args, **kwargs)
+
+
+def _activate_uninterrupted(ops) -> int:
+    try:
+        return act.activate(ops, 1)
+    except KeyboardInterrupt:
+        pytest.fail("a signal cut the rollback short")
+
+
+@pytest.mark.parametrize("name", TERMINAL_SIGNALS)
+def test_signal_during_a_rollback_from_an_ordinary_failure(handlers, name) -> None:
+    ops = Signalled(name, {"isolation": 3})
+    assert _activate_uninterrupted(ops) == 1, ops.events
+    assert ops.sent >= 4  # traffic, tag, template restore, confirmation wait
+    assert ops.traffic == "rev-1"
+    _history_off_and_clean(ops)
+    assert signal.getsignal(getattr(signal, name)) is _operator_handler  # restored
+    assert ops.isolate_children is False
+
+
+@pytest.mark.parametrize("name", ["SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM"])
+def test_second_signal_during_a_rollback_started_by_a_signal(handlers, name) -> None:
+    ops = Signalled(name, {}, during_run="continuity")
+    assert _activate_uninterrupted(ops) == 1, ops.events
+    assert ops.sent >= 4
+    _history_off_and_clean(ops)
+
+
+def test_signal_while_waiting_for_a_timed_out_change(handlers) -> None:
+    ops = Signalled("SIGINT", {"timeout": "candidate revision"})
+    assert _activate_uninterrupted(ops) == 1, ops.events
+    _history_off_and_clean(ops)
+
+
+CHILD = """
+import pathlib, signal, sys, time
+for name in ("SIGINT", "SIGHUP"):
+    signal.signal(getattr(signal, name), signal.SIG_DFL)  # a tool that resets its handlers
+folder = pathlib.Path(sys.argv[1])
+(folder / "ready").write_text("1")
+for _ in range(500):
+    if (folder / "go").exists():
+        sys.exit(0)
+    time.sleep(0.02)
+sys.exit(9)
+"""
+
+HARNESS = """
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("act", sys.argv[1])
+act = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(act)
+folder = pathlib.Path(sys.argv[2])
+ops = act.Ops(folder, folder / "spend.json", "app")
+with act.shielded(ops):
+    ops.isolate_children = sys.argv[3] == "isolated"
+    ops.run([sys.executable, "-c", sys.argv[4], str(folder)], what="rollback step", timeout=30)
+print("rollback step finished")
+"""
+
+
+@pytest.mark.parametrize("mode,survives", [("isolated", True), ("shared-session", False)])
+def test_terminal_signal_to_the_process_group_during_a_rollback_step(
+        tmp_path, mode, survives) -> None:
+    harness = subprocess.Popen(
+        [sys.executable, "-c", HARNESS, str(SCRIPT), str(tmp_path), mode, CHILD],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while not (tmp_path / "ready").exists():
+            assert harness.poll() is None and time.monotonic() < deadline
+            time.sleep(0.02)
+        os.killpg(harness.pid, signal.SIGINT)  # Ctrl-C reaches the whole group
+        os.killpg(harness.pid, signal.SIGHUP)  # closing the terminal
+        (tmp_path / "go").write_text("1")
+        out, err = harness.communicate(timeout=30)
+    finally:
+        if harness.poll() is None:
+            harness.kill()
+    assert ("rollback step finished" in out) is survives, err
+    assert (harness.returncode == 0) is survives
+
+
+def test_rollback_subprocess_does_not_inherit_the_ignored_signals(tmp_path) -> None:
+    code = ("import signal; print(all(signal.getsignal(getattr(signal, n)) == signal.SIG_DFL "
+            "for n in ('SIGTERM', 'SIGHUP', 'SIGALRM', 'SIGUSR1')))")  # Python itself ignores SIGPIPE
+    ops = act.Ops(tmp_path, tmp_path / "spend.json", "app")
+    with act.shielded(ops):
+        done = ops.run([sys.executable, "-c", code], what="child")
+    assert done.stdout.strip() == "True"
+
+
+def test_every_catchable_terminating_signal_is_shielded() -> None:
+    names = ["SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM", "SIGPIPE", "SIGALRM", "SIGUSR1",
+             "SIGUSR2", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGXCPU", "SIGXFSZ",
+             "SIGVTALRM", "SIGPROF", "SIGIO", "SIGPWR", "SIGRTMIN", "SIGRTMAX"]
+    assert {getattr(signal, name) for name in names} <= set(act.SHIELDED)
+    assert not set(act.SHIELDED) & act.NOT_SHIELDED
+    assert set(act.SHIELDED) | act.NOT_SHIELDED >= signal.valid_signals()
+
+
+def test_shield_ignores_every_listed_signal_and_restores_it() -> None:
+    before = {number: signal.getsignal(number) for number in act.SHIELDED}
+    ops = FakeOps()
+    with act.shielded(ops):
+        assert {signal.getsignal(number) for number in act.SHIELDED} == {signal.SIG_IGN}
+    assert {number: signal.getsignal(number) for number in act.SHIELDED} == before
+
+
+def test_subprocesses_share_the_session_outside_a_rollback(monkeypatch, tmp_path) -> None:
+    seen = []
+
+    def fake(argv, **kwargs):
+        seen.append(kwargs["start_new_session"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(act.subprocess, "run", fake)
+    ops = act.Ops(tmp_path, tmp_path / "spend.json", "app")
+    ops.run(["x"], what="x")
+    with act.shielded(ops):
+        ops.run(["x"], what="x")
+    ops.run(["x"], what="x")
+    assert seen == [False, True, False]
+
+
+@pytest.mark.parametrize("broken", ["terminal", "log", "both"])
+def test_failed_output_writes_do_not_raise(monkeypatch, tmp_path, broken) -> None:
+    def fail(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    if broken in ("terminal", "both"):
+        monkeypatch.setattr("builtins.print", fail)
+    if broken in ("log", "both"):
+        monkeypatch.setattr("builtins.open", fail)
+    ops = act.Ops(tmp_path, tmp_path / "spend.json", "app")
+    ops.say("ROLLBACK STEP FAILED (x): y")  # must return
+
+
+def test_main_installs_handlers_for_the_activation_and_restores_them(
+        monkeypatch, tmp_path) -> None:
+    spend = tmp_path / "spend.json"
+    spend.write_text(json.dumps({
+        "price_date": "2026-01-01", "source": "test", "model_id": "m",
+        "calls": [{"input_usd_per_1m": 1, "output_usd_per_1m": 1, "max_input_tokens": 10,
+                   "max_output_tokens": 10, "max_attempts": 1}]}))
+    seen = {}
+
+    def fake_activate(ops, attempt):
+        seen.update({number: signal.getsignal(number) for number in act.INTERRUPTS})
+        act.ignore_signals()  # what an interrupted run leaves behind
+        return 1
+
+    monkeypatch.setattr(act.Ops, "run", lambda self, argv, **kwargs: None)
+    monkeypatch.setattr(act.Ops, "project", property(lambda self: "p"))
+    monkeypatch.setattr(act.Ops, "ask_database", lambda self: None)
+    monkeypatch.setattr(act, "activate", fake_activate)
+    before = {number: signal.getsignal(number) for number in act.SHIELDED}
+    code = act.main(["--spend", str(spend), "--app-role", "r", "--attempt", "2",
+                     "--workdir", str(tmp_path / "work")])
+    assert code == 1
+    assert set(seen.values()) == {act.interrupted}
+    assert {number: signal.getsignal(number) for number in act.SHIELDED} == before

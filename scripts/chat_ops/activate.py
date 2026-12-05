@@ -15,10 +15,21 @@ failure stops, rolls back and restores a template that matches what is serving.
 
 Exit 0 accepted, 1 stopped and rolled back, 2 refused before any change,
 3 stopped and NOT confirmed safe: the operator owns recovery.
+
+While rolling back, whatever started the rollback, every catchable signal that
+would terminate or stop the process is ignored, subprocesses run in their own
+session so the terminal cannot reach them, and a failed write to the terminal or
+the log does not stop it. This does NOT cover SIGKILL, SIGSTOP, the
+program-fault signals (SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGSYS,
+SIGTRAP), out-of-memory kills, a logout that kills the whole
+session, suspend, power or network loss, a signal sent directly to a
+subprocess, or the instant between a failure and the start of the protection.
+An interrupt that cuts a change short does not wait for that change to finish.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import getpass
 import importlib.util
@@ -50,6 +61,16 @@ CONTROL_TIMEOUT_S = 600
 RECONCILE_S = 900
 CONFIRM_GAP_S = 300
 STEP_LIMIT = dt.timedelta(minutes=30)
+# Interrupts start a rollback; during one, every signal here is ignored.
+INTERRUPTS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
+# Not shielded: uncatchable, program faults, and signals that do not end or stop.
+NOT_SHIELDED = frozenset(
+    getattr(signal, name) for name in (
+        "SIGKILL", "SIGSTOP",
+        "SIGABRT", "SIGBUS", "SIGFPE", "SIGILL", "SIGSEGV", "SIGSYS", "SIGTRAP",
+        "SIGCHLD", "SIGCONT", "SIGURG", "SIGWINCH",
+    ) if hasattr(signal, name))
+SHIELDED = tuple(sorted(signal.valid_signals() - NOT_SHIELDED))
 
 
 class Stop(Exception):
@@ -65,6 +86,39 @@ def _load(name: str):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def ignore_signals() -> dict:
+    return {number: signal.signal(number, signal.SIG_IGN) for number in SHIELDED}
+
+
+def restore_signals(previous: dict) -> None:
+    for number, handler in previous.items():
+        if handler is not None:  # None: installed outside Python, cannot be set back
+            signal.signal(number, handler)
+
+
+def default_signals() -> None:
+    """Runs in a rollback subprocess, already in its own session: do not pass the shield on."""
+    for number in SHIELDED:
+        signal.signal(number, signal.SIG_DFL)
+
+
+def interrupted(signum, frame):
+    ignore_signals()  # a second signal must not cut the rollback short
+    raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def shielded(ops):
+    """Let nothing from the terminal interrupt the block or its subprocesses."""
+    previous = ignore_signals()
+    ops.isolate_children = True
+    try:
+        yield
+    finally:
+        ops.isolate_children = False
+        restore_signals(previous)
 
 
 budget_gate = _load("connection_budget")
@@ -84,6 +138,7 @@ class Ops:
         self.pg: dict[str, str] = {}
         self._project: str | None = None
         self.sensitive: list[str] = []  # generated keys and passwords, masked in errors
+        self.isolate_children = False
 
     # -- plumbing -----------------------------------------------------------
     def say(self, text: str) -> None:
@@ -92,9 +147,13 @@ class Ops:
             print(line, flush=True)
         except OSError:  # the terminal is gone: the rollback must still run
             pass
-        if self.workdir.is_dir():
-            with open(self.workdir / "activation.log", "a") as log:
-                log.write(line + "\n")
+        try:
+            if self.workdir.is_dir():
+                with open(self.workdir / "activation.log", "a") as log:
+                    log.write(line + "\n")
+        except OSError:  # a full or broken disk must not stop the rollback either
+            with contextlib.suppress(OSError):
+                print("activation.log could not be written", flush=True)
 
     def mask(self, text: str) -> str:
         for value in (*self.sensitive, self.pg.get("PGPASSWORD"), self.pg.get("PGHOST"),
@@ -109,6 +168,8 @@ class Ops:
             done = subprocess.run(
                 argv, input=stdin, capture_output=True, text=True, timeout=timeout, check=False,
                 env={**os.environ, "CLOUDSDK_CORE_DISABLE_PROMPTS": "1", **(env or {})},
+                start_new_session=self.isolate_children,
+                preexec_fn=default_signals if self.isolate_children else None,
                 **({} if stdin is not None else {"stdin": subprocess.DEVNULL}),
             )
         except subprocess.TimeoutExpired:
@@ -791,18 +852,21 @@ def activate(ops, attempt: int) -> int:
     try:
         run.run()
     except (KeyboardInterrupt, Exception) as exc:  # nothing may skip the rollback
-        reason = ops.mask(str(exc)) or type(exc).__name__
-        ops.say(f"STOP: {reason}")
-        if not run.changed:
-            ops.say("nothing was changed")
-            return 2
-        if isinstance(exc, ControlTimeout) and not run.reconcile():
-            ops.say("operation not terminal after 15 minutes: no further change. Recover manually.")
-            return 3
-        safe = run.abort()
-        ops.say("rolled back and confirmed" if safe else
-                "ROLLBACK INCOMPLETE: do not deploy; recover manually")
-        return 1 if safe else 3
+        with shielded(ops):
+            reason = ops.mask(str(exc)) or type(exc).__name__
+            ops.say(f"STOP: {reason}")
+            if not run.changed:
+                ops.say("nothing was changed")
+                return 2
+            if isinstance(exc, ControlTimeout) and not run.reconcile():
+                ops.say("operation not terminal after 15 minutes: no further change. "
+                        "Recover manually.")
+                return 3
+            ops.say("rolling back: interrupts are ignored until it ends")
+            safe = run.abort()
+            ops.say("rolled back and confirmed" if safe else
+                    "ROLLBACK INCOMPLETE: do not deploy; recover manually")
+            return 1 if safe else 3
     ops.say(f"ACCEPTED. Candidate serves. New key: STAGING_KEY version {run.key_version}; "
             "update the local frontend.")
     return 0
@@ -816,12 +880,6 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--attempt", type=int, choices=(1, 2), default=1)
     parser.add_argument("--plan", action="store_true", help="read-only cloud checks only")
     args = parser.parse_args(argv)
-
-    def interrupted(signum, frame):
-        # Once: a second signal must not interrupt the rollback.
-        for number in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
-            signal.signal(number, signal.SIG_IGN)
-        raise KeyboardInterrupt
 
     workdir = args.workdir.resolve()
     if workdir == REPO or REPO in workdir.parents:
@@ -853,9 +911,13 @@ def main(argv: list[str]) -> int:
     except Exception as exc:
         print(f"refused: {ops.mask(str(exc))}", file=sys.stderr)
         return 2
-    for number in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+    previous = {number: signal.getsignal(number) for number in SHIELDED}
+    for number in INTERRUPTS:
         signal.signal(number, interrupted)
-    return activate(ops, args.attempt)
+    try:
+        return activate(ops, args.attempt)
+    finally:
+        restore_signals(previous)
 
 
 if __name__ == "__main__":
