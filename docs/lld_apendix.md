@@ -2835,6 +2835,14 @@ Differences from what was listed before activation: OpenAI application-state sto
 and the Google logging period was not stated. Standing limit: sensitive information must not be
 put in conversations. Changing `store` is an application change, outside ORQ-46.
 
+### AR.7 — Accepted deviation: provider terms (operator, 2026-12-05)
+
+The contract requires provider retention and access terms recorded before activation. History was
+activated without a dated confirmation of them. The operator accepted this deviation on
+2026-12-05, after the fact, together with the conditions of AR.6 (OpenAI default response storage
+included), as a limit of the current environment: personal use, non-sensitive data. This is an
+accepted deviation, not compliance with the original requirement. Remediation is in the roadmap.
+
 ---
 
 **End of appendix — complements the live LLD document**
