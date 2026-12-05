@@ -2859,7 +2859,7 @@ gate's measurement and result automatically before an infrastructure transition.
 
 ---
 
-## Appendix AR — ORQ-47 agent runtime implementation (2026-12-04)
+## Appendix AS — ORQ-47 agent runtime implementation (2026-12-04)
 
 Implementation of ADR-022. Evidence is local and hermetic or against throwaway containers; no
 real model or search provider was called, and nothing was deployed or activated.
