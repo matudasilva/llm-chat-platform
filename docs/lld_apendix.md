@@ -2671,6 +2671,42 @@ focused Codex review (effective privileges, provisioning and preflight SQL, budg
 the template gate) approved after two fixes: the budget accepted three instances, and CREATE on
 system schemas was not checked. It did not repeat the full implementation review.
 
+### AR.1 — Activation executor and first activation attempt (2026-12-05)
+
+`scripts/chat_ops/activate.py` runs the authorized activation and its rollback. It is
+operator-launched and takes database credentials from prompts.
+
+Attempt accounting (operator decision): the run that stopped at the live `chat_ops` check counts as
+attempt 1 of the two allowed by the contract. It had provisioned the role, then was rolled back:
+no revision, key version, traffic change, probe or paid call. The next run is `--attempt 2`, the
+last one. Runs that stopped before any change are not counted. The contract was not modified.
+
+Cause of that stop: a pooled database host was given, and the role connection limit was not
+enforced through it. The executor now refuses pooled hosts.
+
+Signal protection during rollback (commit `0dfe7e3`): before it, a rollback started by an ordinary
+failure could be cut short by Ctrl-C or a hang-up, leaving history enabled in the service
+template. Now every catchable terminating or stopping signal is ignored while rolling back,
+rollback subprocesses run in their own session with default dispositions, failed terminal or log
+writes are tolerated, and handlers are restored afterwards.
+
+Limits: not covered are `SIGKILL`, `SIGSTOP`, program-fault signals, out-of-memory kills, a logout
+that kills the whole session, suspend, power or network loss, a signal sent directly to a
+subprocess, and the instant between a failure and the start of the protection. An interrupt that
+cuts a change short does not wait for that change to finish. There is no distributed recovery:
+if the executor dies, the operator recovers manually.
+
+Validation: ORQ-46 hermetic tests 117 passed; full local suite 2596 passed, 378 skipped. The
+executor has not completed an activation against the cloud.
+
+Review: focused Codex review of this change only; three rounds requested changes (log write
+failure, uncovered signals, ignored dispositions inherited by subprocesses), then approved,
+including a final test-only correction. Contract compliance confirmed by the reviewer.
+
+Open item: if key rotation fails before traffic moves, the previous revision reads the `latest`
+key version, so instances started after the new version was added require a key that clients do
+not have. Not changed; a remediation is pending operator decision.
+
 ---
 
 **End of appendix — complements the live LLD document**
