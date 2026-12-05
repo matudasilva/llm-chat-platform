@@ -2772,6 +2772,12 @@ Read-only checks after the run: traffic, revision and template secret references
 deployment gate exits 0; no error-severity log since the final gate (checked about 20 minutes
 after it); `--plan` refuses a further activation.
 
+Post-activation database preflight (operator-run, read-only, the same day): PostgreSQL 16.16, head
+`e4b7f21c9a06`; `chat_ops` can log in, `CONNECTION LIMIT 5`, no elevated attributes or
+memberships; direct grants are `SELECT` on `conversations` and `messages`, `CONNECT` and `USAGE`
+on `public`; the `PUBLIC` baseline is identical to the pre-activation run and passes. It does not
+repeat the whole-database verification, which ran during the activation.
+
 Operational limits: serving revision capped at 1 instance; `chat_ops` limited to 5 connections;
 traffic pinned by revision name; rollback only to `00025-hif`, never to `00021-66p` or earlier;
 the service still reports the deleted fault revision as latest ready; the executor cannot run
