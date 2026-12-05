@@ -2781,6 +2781,26 @@ observed (the probe traffic bypassed the cache) and the client still has no TLS 
 Not established by this run: the default model and fallback with history, behaviour under load,
 and recovery of the executor from the cases listed in AR.1.
 
+### AR.4 — Dependency audit and suite on reproducible environments (2026-12-05)
+
+Finding: CI and the `Dockerfile` install from `app/requirements.txt` and
+`app/requirements-dev.txt`, not from `app/requirements.lock`.
+
+| Environment | Against the 67 pins of the lock | Full suite | ORQ-46 PostgreSQL 16 tests |
+|---|---|---|---|
+| Local developer environment | 25 equal, 30 different, 12 missing (OpenTelemetry stack included) | 2620 passed, 378 skipped (earlier runs) | Not rerun |
+| Disposable, from the lock | 67 equal | 2620 passed, 378 skipped; CI subset 1432 passed, 276 skipped | 27 passed |
+| Disposable, versions of the deployed image (from its publish log) | 24 equal, 43 different | 2620 passed, 378 skipped | 27 passed |
+
+All on Python 3.13. The two disposable environments add only the test tools; the
+`httpx==0.27.2` pin of `requirements-dev.txt` contradicts the lock and was left out. The lock and
+the declared dependencies were not changed. The 378 skipped tests were not run, except the 27
+listed. CI has not run on the ORQ-46 commits: they are not pushed.
+
+Limitation: a rebuilt image can resolve versions different from the deployed ones, and the lock
+describes neither. Redis client defaults: `rediss://` uses TLS with 5 s timeouts on 8.0.1 (lock)
+and on the deployed version; the application still builds `redis://` only.
+
 ---
 
 **End of appendix — complements the live LLD document**
