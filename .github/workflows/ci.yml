@@ -58,6 +58,7 @@ jobs:
             tests/api/test_structured_logging.py \
             tests/api/test_orq47_agent_chat.py \
             tests/infra/agent \
+            tests/infra/test_redis_tls.py \
             tests/test_cost_report_pipeline.py
 
       - name: Validate Docker build
