@@ -46,6 +46,14 @@ lock diff before committing. `make lock-check` regenerates a copy and fails on a
 difference (it needs network access). `tests/core/test_dependency_pins.py` checks
 offline that every direct pin matches the lock.
 
+The versions are those of the deployed image as of 2026-12-05, plus the packages
+the agent runtime adds. The `Dockerfile` references its base image by the digest
+of that build, checked by the same test file; change the digest only together
+with the lock, as a reviewed step. This pins package versions and the base image,
+not artifact hashes or operating-system packages installed by `apt-get`, so two
+builds are not guaranteed to be byte-identical. Test-only tools in
+`app/requirements-dev.txt` that are not runtime packages are not in the lock.
+
 ## Migration path note
 
 The application image stores Alembic configuration at `app/alembic.ini`.
