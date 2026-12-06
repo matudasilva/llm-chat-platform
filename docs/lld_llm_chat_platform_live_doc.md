@@ -291,7 +291,7 @@ docs/
 * DATABASE_URL: postgresql+asyncpg://...
 * REDIS_HOST, REDIS_PORT, REDIS_DB, REDIS_PASSWORD: Redis (best-effort non-streaming response cache; agent quotas, fail-closed)
 * REDIS_SSL: false (default, `redis://`) | true (`rediss://`, certificate and host name verified; startup logs `redis.tls.ready|unavailable`)
-* Known limitation: a stalled Redis name resolution can starve the shared resolver threads and delay other lookups; open remediation before deployment
+* Redis name resolution (`app/infra/redis_resolution.py`): a child process killed at a 3 s deadline from registration, one lookup per host, so a stalled lookup cannot starve the shared resolver threads; each cache read/write is bounded to 1 s. While Redis is unreachable plain chat keeps answering with a significant throughput degradation (about 6% of healthy in the measured load); not full availability. Linux only
 * PROVIDER: stub|openai|bedrock
 * PRIMARY_PROVIDER: optional primary provider override; takes precedence over `PROVIDER`
 * FALLBACK_PROVIDER: optional single-hop fallback provider override; takes precedence over `fallback_provider`

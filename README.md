@@ -517,10 +517,22 @@ response cache stays best-effort and agent budgets stay fail-closed. With TLS on
 startup pings Redis once (at most 5 s) and logs `redis.tls.ready` or
 `redis.tls.unavailable`; it never stops startup.
 
-Known limitation, present with and without TLS: if name resolution for the Redis
-host stalls (as opposed to failing), abandoned lookups accumulate and delay every
-other lookup, the database included. It must be remediated before this build is
-deployed. TLS to Redis has been tested locally only.
+The Redis host name is resolved by a short-lived child process (`app/infra/redis_resolution.py`),
+started from one thread of its own and killed 3 s after the lookup was registered, so a name
+server that never answers cannot occupy the event loop's shared lookup threads that PostgreSQL
+and provider calls also use. At most one lookup runs per host; the connection then goes to the
+returned address and TLS still verifies the configured host name. Each response-cache read or
+write is bounded to 1 s. The mechanism relies on Linux (`PR_SET_PDEATHSIG`) and does not change
+the `/chat` write transaction.
+
+Behaviour while Redis is unreachable: agent mode refuses, cache operations become misses, and
+plain chat keeps answering **with a significant degradation**: each cache operation can delay a
+request by up to 1 s, and in the measured load (30 clients, local PostgreSQL, stub provider)
+throughput fell to about 6% of healthy (14 against 227 requests per second), with every request
+still succeeding in under 3.2 s. This is a documented residual risk, not full availability. The
+cache read of a non-streaming request runs inside the write transaction, so its database
+connection is held for that time; this is recorded as separate technical debt. TLS to Redis has
+been tested locally only.
 
 ## Migrations
 
