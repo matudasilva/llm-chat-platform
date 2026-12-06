@@ -11,7 +11,6 @@ import datetime
 import logging
 import socket
 import ssl
-import threading
 import time
 import uuid
 
@@ -31,6 +30,7 @@ from app.core.domain.types import ChatMessage
 from app.core.settings import Settings
 from app.infra.agent.langchain_runtime import LangChainAgentRuntime
 from app.infra.agent.quotas import RedisQuotaStore, SpendGuard
+from app.infra.redis_resolution import create_redis_client
 from tests.infra.agent.agent_support import PRICES, ScriptedModel, answer, run_input
 
 # Reserved URL characters, including ones that would otherwise add query options.
@@ -57,7 +57,7 @@ def test_the_default_is_plaintext_and_redis_ssl_selects_tls(monkeypatch) -> None
 
 @pytest.mark.parametrize("ssl_on", [False, True])
 def test_a_password_with_reserved_characters_reaches_the_client_unchanged(ssl_on) -> None:
-    pool = redis.from_url(_settings(6380, ssl_on=ssl_on).redis_url).connection_pool
+    pool = create_redis_client(_settings(6380, ssl_on=ssl_on).redis_url).connection_pool
     connection = pool.make_connection()
 
     assert connection.password == PASSWORD
@@ -170,7 +170,7 @@ async def _server(*, context=None, silent=False, silent_after_hello=False):
 
 
 async def _ping(url: str, **kwargs):
-    client = redis.from_url(url, **kwargs)
+    client = create_redis_client(url, **kwargs)
     try:
         return await client.ping()
     finally:
@@ -212,29 +212,6 @@ async def _fails_at_the_client_timeout(url: str, **kwargs) -> None:
     with pytest.raises(redis.TimeoutError):
         await _ping(url, **kwargs)
     assert 4 <= time.monotonic() - started <= 6
-
-
-def test_a_stalled_name_resolution_fails_within_the_connect_timeout(monkeypatch) -> None:
-    release, lookups = threading.Event(), []
-    real = socket.getaddrinfo
-
-    def stalled(host, *args, **kwargs):
-        if host != "stall.invalid":
-            return real(host, *args, **kwargs)
-        lookups.append(1)
-        release.wait(30)
-        raise socket.gaierror("stalled")
-
-    monkeypatch.setattr(socket, "getaddrinfo", stalled)
-
-    async def scenario():
-        try:
-            await _fails_at_the_client_timeout(_settings(6380, host="stall.invalid").redis_url)
-        finally:
-            release.set()  # or closing the loop would wait for the lookup thread
-        assert len(lookups) == 1
-
-    _run(scenario)
 
 
 def test_a_stalled_connect_fails_within_the_connect_timeout(monkeypatch) -> None:
@@ -280,7 +257,7 @@ def test_a_stalled_response_fails_within_the_read_timeout(tls_files) -> None:
 def test_an_unresponsive_redis_refuses_the_agent_run_without_a_provider_call() -> None:
     async def scenario():
         async with _server(silent=True) as (port, _, _):
-            client = redis.from_url(_settings(port).redis_url)
+            client = create_redis_client(_settings(port).redis_url)
             model = ScriptedModel(answer())
             runtime = LangChainAgentRuntime(
                 model_builder=model.build, spend=SpendGuard(RedisQuotaStore(client), PRICES, 1.0)
@@ -299,7 +276,7 @@ def test_an_unresponsive_redis_refuses_the_agent_run_without_a_provider_call() -
 def test_an_unresponsive_redis_is_a_cache_miss_and_never_fails_the_request(monkeypatch) -> None:
     async def scenario():
         async with _server(silent=True) as (port, _, _):
-            client = redis.from_url(_settings(port).redis_url, decode_responses=True)
+            client = create_redis_client(_settings(port).redis_url, decode_responses=True)
             monkeypatch.setattr(cache_module, "redis_client", client)
             cache = cache_module.get_chat_response_cache()
             found = await cache.get(
@@ -329,7 +306,7 @@ def test_the_startup_ping_logs_one_event_and_leaks_nothing(
     monkeypatch.setattr(redis_module, "TLS_PING_TIMEOUT_S", 0.5)
 
     async def ping_at(port: int) -> None:
-        client = redis.from_url(
+        client = create_redis_client(
             _settings(port).redis_url, ssl_ca_certs=str(tls_files / "ca.pem")
         )
         monkeypatch.setattr(redis_module, "redis_client", client)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -14,6 +15,10 @@ from app.infra.redis_client import redis_client
 from app.services.chat_cache_policy import cache_configuration
 
 logger = logging.getLogger(__name__)
+
+# Whole-operation bound of one cache read or write. The read runs inside the /chat write transaction,
+# so this is also the longest the database connection is held waiting for Redis.
+CACHE_OPERATION_TIMEOUT_S = 1.0
 
 
 class ChatResponseCache:
@@ -50,7 +55,7 @@ class ChatResponseCache:
         configuration = configuration or settings
         key = self._cache_key(messages=messages, tenant_id=tenant_id, configuration=configuration)
         try:
-            raw = await redis_client.get(key)
+            raw = await asyncio.wait_for(redis_client.get(key), CACHE_OPERATION_TIMEOUT_S)
         except Exception:
             self._log(
                 logging.WARNING,
@@ -130,10 +135,13 @@ class ChatResponseCache:
             },
         }
         try:
-            await redis_client.set(
-                key,
-                json.dumps(payload, separators=(",", ":")),
-                ex=configuration.chat_response_cache_ttl_s,
+            await asyncio.wait_for(
+                redis_client.set(
+                    key,
+                    json.dumps(payload, separators=(",", ":")),
+                    ex=configuration.chat_response_cache_ttl_s,
+                ),
+                CACHE_OPERATION_TIMEOUT_S,
             )
         except Exception:
             self._log(

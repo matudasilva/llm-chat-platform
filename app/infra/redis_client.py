@@ -1,14 +1,14 @@
 import asyncio
 import logging
 
-import redis.asyncio as redis
 from app.core.settings import settings
+from app.infra.redis_resolution import create_redis_client
 
 logger = logging.getLogger("app")
 
 TLS_PING_TIMEOUT_S = 5.0
 
-redis_client = redis.from_url(settings.redis_url, decode_responses=True)
+redis_client = create_redis_client(settings.redis_url, decode_responses=True)
 
 async def test_redis_connection() -> None:
     pong = await redis_client.ping()
