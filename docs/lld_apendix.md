@@ -2985,3 +2985,16 @@ emergency rollback does not depend on the new control.
   assignment.
 
 Nothing was deployed or activated.
+
+### First run of the activation controls against the service (2026-12-07)
+
+Two defects appeared that synthetic tests had not shown, on a candidate without traffic:
+
+* The log gate filtered log names without the `run.googleapis.com%2F` prefix, so every read was
+  empty and every phase blocked. The gate failed closed. The names and their tests were corrected.
+* A deployment by the published digest, a multi-platform index, leaves the index in the service
+  template while the revision records the `linux/amd64` manifest. The traffic preflight blocked on
+  the template. Candidates are deployed by the platform manifest digest; one recovery deployment
+  from that state was authorized by the operator outside the redeployment exception.
+
+No traffic had moved.

@@ -14,8 +14,15 @@ merge and P2 decisions before the steps that change repository or service state.
    validation evidence are intact.
 2. Before an approved merge, confirm the expected head and base in the PR and
    check that the approved commits are still the head. After merge, wait for
-   Docker Publish on the merge SHA and resolve the published image to its
-   immutable digest. Use that digest in both candidate revisions.
+   Docker Publish on the merge SHA and resolve the published image to the
+   immutable digest of its `linux/amd64` manifest. Use that digest in both
+   candidate revisions. The published digest is a multi-platform index: the
+   service template would keep the index while the revision records the platform
+   manifest, and the traffic preflight blocks on that difference.
+
+   ```bash
+   docker buildx imagetools inspect "ghcr.io/OWNER/REPOSITORY:sha-SHORT_SHA"
+   ```
 3. Record the target project ID, project number, region, service, current
    revision, candidate revision names, tags, and approved rollback revision in
    a private operator record. Use a named revision at 100% traffic. Select a
