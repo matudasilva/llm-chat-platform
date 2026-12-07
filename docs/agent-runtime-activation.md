@@ -19,7 +19,7 @@ merge and P2 decisions before the steps that change repository or service state.
    a private operator record. Use a named revision at 100% traffic. Select a
    rollback revision that can start with the current history and staging key.
    Keep its secrets usable throughout the change.
-4. Use a Linux terminal with a readable boot identifier, `CLOCK_BOOTTIME`,
+4. Use a 64-bit Linux terminal with a readable boot identifier, `CLOCK_BOOTTIME`,
    a readable `adjtimex` status, synchronization to a trusted NTP source, and an
    estimated maximum error of at most two seconds. Use the same terminal boot
    for final and confirmation. Keep the operator and the rollback command
@@ -155,6 +155,10 @@ flag-on as provisional until confirmation reports PASS. Roll back if a
 traffic-phase gate blocks or expires, or if confirmation has not passed by
 600 seconds after the decision. The operator owns the rollback; the gate
 prints the command on failure.
+
+After a successful confirmation, perform the AC10 rollback drill as part of
+the approved activation test. Move traffic back to the verified flag-off
+revision and record that the original flag-off behavior is restored.
 
 ```bash
 gcloud run services update-traffic "$SERVICE" --project="$PROJECT" --region="$REGION" \
