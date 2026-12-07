@@ -111,6 +111,126 @@ async def test_unavailable_store_refuses_both_caps():
         assert caught.value.reason is AgentStopReason.quota_unavailable
 
 
+async def test_failed_excess_settlement_keeps_reservation_and_recovers(caplog):
+    class CountingStore(MemoryStore):
+        attempts = 0
+
+        async def settle(self, *args):
+            self.attempts += 1
+            return await super().settle(*args)
+
+    store = CountingStore()
+    guard = _guard(store)
+    first = await _reserve(guard, 10)
+    store.fail = True
+    with pytest.raises(AgentRunError) as caught:
+        await guard.settle(first, 11, 0)
+    assert caught.value.reason is AgentStopReason.usage_exceeded
+    assert store.attempts == 1
+    assert store.counters['agent:spend:2026-12-04'] == 10
+    assert [r.message for r in caplog.records].count('agent.spend_settle_failed') == 1
+
+    store.fail = False
+    second = await _reserve(guard, 10)
+    with pytest.raises(AgentRunError):
+        await guard.settle(second, 11, 0)
+    with pytest.raises(AgentRunError) as blocked:
+        await _reserve(guard, 1)
+    assert blocked.value.reason is AgentStopReason.spend_limit
+
+
+async def test_concurrent_preexisting_reservations_settle_within_excess_bound(store):
+    guard = _guard(store)
+    reservations = await asyncio.gather(*[_reserve(guard, 20) for _ in range(5)])
+    outcomes = await asyncio.gather(
+        *(guard.settle(reservation, 30, 0) for reservation in reservations),
+        return_exceptions=True,
+    )
+    assert all(isinstance(item, AgentRunError) and item.reason is AgentStopReason.usage_exceeded
+               for item in outcomes)
+    key = 'agent:spend:2026-12-04'
+    recorded = (store.counters[key] if isinstance(store, MemoryStore)
+                else int(await store._client.get(key)))
+    billed = sum(30 for _ in reservations)
+    assert recorded == billed == 150
+    assert billed <= 100 * (1 + (30 - 20) / 20)
+    with pytest.raises(AgentRunError):
+        await _reserve(guard, 1)
+
+
+@pytest.mark.skipif(not REDIS_URL, reason="AGENT_TEST_REDIS_URL is not set")
+@pytest.mark.parametrize('denied_command', ['expire', 'set'])
+async def test_redis_partial_settlement_and_recovery(denied_command):
+    import redis.asyncio as redis
+
+    admin = redis.from_url(REDIS_URL, decode_responses=True)
+    username = 'orq47-' + uuid.uuid4().hex
+    auth = uuid.uuid4().hex
+    client = None
+    try:
+        await admin.flushdb()
+        await admin.execute_command('ACL', 'SETUSER', username, 'on', '>' + auth, '~*', '+@all')
+        client = redis.from_url(REDIS_URL, username=username, password=auth, decode_responses=True)
+        guard = _guard(RedisQuotaStore(client))
+        reservation = await _reserve(guard, 10)
+        await admin.execute_command('ACL', 'SETUSER', username, '-' + denied_command)
+        with pytest.raises(AgentRunError) as caught:
+            await guard.settle(reservation, 15, 0)
+        assert caught.value.reason is AgentStopReason.usage_exceeded
+        assert await admin.get('agent:spend:2026-12-04') == '15'
+        assert not await admin.exists('agent:disabled:2026-12-04')
+        healthy_guard = _guard(RedisQuotaStore(admin))
+        later = await _reserve(healthy_guard, 80)
+        with pytest.raises(AgentRunError):
+            await _reserve(healthy_guard, 6)
+        await admin.execute_command('ACL', 'SETUSER', username, '+' + denied_command)
+        with pytest.raises(AgentRunError):
+            await guard.settle(later, 81, 0)
+        assert await admin.exists('agent:disabled:2026-12-04')
+        with pytest.raises(AgentRunError):
+            await _reserve(guard, 1)
+    finally:
+        if client is not None:
+            await client.aclose()
+        await admin.execute_command('ACL', 'DELUSER', username)
+        await admin.aclose()
+
+
+@pytest.mark.skipif(not REDIS_URL, reason="AGENT_TEST_REDIS_URL is not set")
+async def test_redis_unavailable_at_settlement_preserves_reservation(monkeypatch, caplog):
+    import redis.asyncio as redis
+
+    client = redis.from_url(REDIS_URL, decode_responses=True)
+    try:
+        await client.flushdb()
+        guard = _guard(RedisQuotaStore(client))
+        first = await _reserve(guard, 10)
+        original_eval = client.eval
+        attempts = 0
+
+        async def unavailable(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            raise ConnectionError('unavailable')
+
+        monkeypatch.setattr(client, 'eval', unavailable)
+        with pytest.raises(AgentRunError) as caught:
+            await guard.settle(first, 11, 0)
+        assert caught.value.reason is AgentStopReason.usage_exceeded
+        assert attempts == 1
+        assert await client.get('agent:spend:2026-12-04') == '10'
+        assert [r.message for r in caplog.records].count('agent.spend_settle_failed') == 1
+        monkeypatch.setattr(client, 'eval', original_eval)
+        second = await _reserve(guard, 10)
+        with pytest.raises(AgentRunError):
+            await guard.settle(second, 11, 0)
+        assert await client.exists('agent:disabled:2026-12-04')
+        with pytest.raises(AgentRunError):
+            await _reserve(guard, 1)
+    finally:
+        await client.aclose()
+
+
 @pytest.mark.skipif(not REDIS_URL, reason="AGENT_TEST_REDIS_URL is not set")
 async def test_redis_keys_expire():
     import redis.asyncio as redis

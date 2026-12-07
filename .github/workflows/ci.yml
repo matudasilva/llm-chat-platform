@@ -61,6 +61,7 @@ jobs:
             tests/infra/test_redis_tls.py \
             tests/infra/test_redis_resolution.py \
             tests/infra/test_redis_containment.py \
+            tests/scripts/agent_ops \
             tests/test_cost_report_pipeline.py
 
       - name: Validate Docker build
