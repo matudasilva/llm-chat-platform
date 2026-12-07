@@ -4,6 +4,8 @@ from __future__ import annotations
 import copy
 import json
 import os
+from pathlib import Path
+import re
 import stat
 import sys
 
@@ -12,6 +14,7 @@ import pytest
 from scripts.agent_ops import log_gate
 from scripts.agent_ops import traffic_preflight as preflight
 
+ROOT = Path(__file__).resolve().parents[3]
 TARGET = {'project': 'example-project', 'project_number': '123456789', 'region': 'us-central1',
           'service': 'example'}
 IMAGE_OLD = 'registry.example/app@sha256:' + 'a' * 64
@@ -416,3 +419,15 @@ def test_gcloud_runs_without_shell_or_logging(monkeypatch, tmp_path, script, cat
     assert received == arguments[1:]
     assert (log_http, disable_file) == ('false', 'true')
 
+
+def test_runbook_keeps_the_emergency_rollback_independent():
+    runbook = (ROOT / 'docs/agent-runtime-activation.md').read_text()
+    section = runbook.split('## Emergency rollback', 1)[1].split('\n## ', 1)[0]
+    commands = re.findall(r'```bash\n(.*?)```', section, re.S)
+    assert len(commands) == 1
+    assert 'update-traffic' in commands[0] and '--to-revisions=' in commands[0]
+    assert 'traffic_preflight' not in commands[0] and 'manifest' not in commands[0].lower()
+    text = ' '.join(runbook.split())
+    assert 'make no further service change other than an emergency rollback' in text
+    assert 'until the first `to-flag-off` PASS' in text
+    assert 'traffic_preflight' not in (ROOT / 'scripts/agent_ops/log_gate.py').read_text()

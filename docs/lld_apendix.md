@@ -2968,3 +2968,20 @@ calls are separate residual risks.
   parent-death call fails them.
 
 Nothing was deployed or activated.
+
+### Traffic assignment preflight (D35, 2026-12-07)
+
+The inherited deployment preflight blocks once a no-traffic candidate makes the service template
+differ from the serving revision, and has no path to a retry from that state.
+`scripts/agent_ops/traffic_preflight.py` adds, read only: `assign` before a planned traffic
+assignment, `redeploy` for a no-traffic retry or recovery of a known difference, and `verify` after
+a rollback. The inherited preflight, the log gate and the Redis check are unchanged, and an
+emergency rollback does not depend on the new control.
+
+* Local tests: `tests/scripts/agent_ops/test_traffic_preflight.py` with synthetic descriptions that
+  follow the field names of the running service.
+* Not verified: the control has not run against the service. Template equality after a deployment
+  by image digest has not been observed; the first `to-flag-off` PASS gates the first traffic
+  assignment.
+
+Nothing was deployed or activated.

@@ -52,24 +52,91 @@ operator connection. Budget and response-cache keys are outside this prefix.
 The Redis hostname is visible as a child-process argument to processes in the
 same container.
 
-Before every deployment or service update, apply the inherited preflight and
-retain its output. These examples scope its project through the invocation's
-environment:
+Before every deployment or revision-template change, apply the inherited
+preflight and retain its output. These examples scope its project through the
+invocation's environment:
 
 ```bash
 CLOUDSDK_CORE_PROJECT="$PROJECT" python scripts/chat_ops/cloud_preflight.py \
   --service "$SERVICE" --region "$REGION" --require-clean-template
 ```
 
-**Traffic assignment hold.** A no-traffic deployment with different environment
-settings makes the service template differ from the currently serving revision.
-The inherited preflight compares their environment entries, startup command and
-maximum instance annotation. In particular, the flag-on template differs from
-the serving flag-off revision on `AGENT_MODE_ENABLED`, so the clean-template
-check blocks the planned traffic update. Run the preflight and stop if it fails.
-The operator must resolve this conflict between the inherited preflight and
-the required tagged deployment sequence before authorizing a traffic assignment.
-Keep the serving revision in place while resolving it.
+It must exit zero. The only exception is a no-traffic retry or recovery that
+passes the `redeploy` mode described below.
+
+## Traffic preflight
+
+`traffic_preflight` is read-only. It does not authorize, deploy or assign
+anything. Run `assign` as the last step before a planned traffic assignment, and
+run it again after any other service change.
+
+Write one JSON manifest per run outside the repository, with mode 0600:
+
+```json
+{
+  "project": "PROJECT_ID",
+  "project_number": "PROJECT_NUMBER",
+  "region": "REGION",
+  "service": "SERVICE",
+  "transition": "to-flag-on",
+  "source": {"revision": "SOURCE_REVISION", "image": "REPOSITORY@sha256:DIGEST"},
+  "target": {"revision": "TARGET_REVISION", "image": "REPOSITORY@sha256:DIGEST"},
+  "last_candidate": "TARGET_REVISION",
+  "differences": [
+    {"field": "env.AGENT_MODE_ENABLED",
+     "source": {"value": "false"}, "target": {"value": "true"}}
+  ]
+}
+```
+
+| Mode | `source` | `target` | `last_candidate` |
+|---|---|---|---|
+| `assign` | Revision serving now | Revision to receive traffic | The target; the source for `drill` |
+| `redeploy` | Revision serving now | The last candidate | Equal to the target |
+| `verify` | Revision rolled back from | Rollback revision | The revision the template comes from; it may be a third one |
+
+Only `assign` has a `transition` (`to-flag-off`, `to-flag-on` or `drill`).
+Declare every field that differs between source and target, and nothing else.
+Field names are `env.<NAME>`, `annotation:<key>`, `label:<key>`,
+`container.<field>` and `spec.<field>`; use `null` for an absent side. The image
+is declared only in `source` and `target`. A differing container name or an
+annotation such as `client.knative.dev/user-image` must also be declared. Declare
+a credential only as a secret reference, never as a plain value.
+
+| Transition | Gate records to pass |
+|---|---|
+| `to-flag-off` | `--ready` of the target |
+| `to-flag-on` | `--ready`, `--cache` and `--agent` of the target |
+| `drill` | `--confirm` of the source and `--ready` of the target |
+
+```bash
+python -m scripts.agent_ops.traffic_preflight assign --manifest "$MANIFEST" \
+  --redis-record "$REDIS_RECORD" --ready "$READY_EVIDENCE" \
+  --cache "$CACHE_EVIDENCE" --agent "$AGENT_EVIDENCE"
+```
+
+Require PASS. Template equality after a deployment by image digest has not been
+observed on this service: it stays unverified until the first `to-flag-off` PASS
+of a candidate deployed by digest, and that PASS gates the first real traffic
+assignment. If it blocks on the template, assign no traffic, do not work around
+the check and return the decision to the operator.
+
+### Retry or recovery with a different template
+
+A no-traffic candidate, a rollback or the drill leaves the service template
+different from the serving revision, and the inherited preflight then exits
+non-zero. For a no-traffic retry or recovery only, keep its output and run:
+
+```bash
+python -m scripts.agent_ops.traffic_preflight redeploy --manifest "$MANIFEST"
+```
+
+It passes only when that difference is the single failing condition of the
+inherited preflight, at most two revisions are reachable by traffic or tag, and
+the template is the declared last candidate. No gate record of the failed
+candidate is needed. If more than two revisions are reachable, first remove the
+tag of a revision without traffic. Deploy only with `--no-traffic`; the check
+cannot enforce that flag. Any other difference is unknown: stop.
 
 ## Candidate revisions and tagged probes
 
@@ -102,7 +169,8 @@ before sending it. Keep request credentials in the approved operator terminal.
   record and the startup logs for every observed instance to show Redis readiness.
   On the flag-off candidate, verify a plain request succeeds and agent mode
   returns 422 without a provider call.
-- **Cache.** Send the same unique non-streaming plain message twice. Omit model
+- **Cache.** On the flag-on candidate (`to-flag-on` requires its record), send
+  the same unique non-streaming plain message twice. Omit model
   selection and use a cache-eligible routing configuration without RAG
   augmentation or EBM25 memory and without Vertex primary or fallback. Record
   `MISS_ID` and `HIT_ID` in order. Wait at least 125 seconds after the second
@@ -134,7 +202,7 @@ authorized attempt.
 
 ## Provisional traffic and confirmation
 
-Where the inherited preflight and authorization permit assignment, use
+After an `assign` PASS and the applicable authorization, use
 `gcloud run services update-traffic` with explicit project, region and a
 named revision at 100%. Verify the flag-off behavior on the designated
 flag-off revision before moving on. After assigning the flag-on revision,
@@ -156,22 +224,47 @@ traffic-phase gate blocks or expires, or if confirmation has not passed by
 600 seconds after the decision. The operator owns the rollback; the gate
 prints the command on failure.
 
-After a successful confirmation, perform the AC10 rollback drill as part of
-the approved activation test. Move traffic back to the verified flag-off
-revision and record that the original flag-off behavior is restored.
+## Emergency rollback
+
+Every move of traffic back is an emergency rollback, except the planned drill
+below: a missing ready event, an error line, a gate that blocks or expires, no
+confirmation in time, or any observed fault, also during the drill. Run the
+command at once. It does not wait for any check, file or read. Use the verified
+flag-off revision, or the verified previous serving revision if flag-off is
+unavailable.
 
 ```bash
 gcloud run services update-traffic "$SERVICE" --project="$PROJECT" --region="$REGION" \
-  --to-revisions="$FLAG_OFF_REVISION=100"
+  --to-revisions="$ROLLBACK_REVISION=100"
 ```
 
-If flag-off itself is being rolled back, substitute the recorded previous
-revision. Verify a plain request succeeds, agent mode returns 422, and the
-serving revision has the intended history and secret settings. Stop subsequent
-service changes if the template and serving revision differ. Preserve the
-local reports and approved rollback target for the independent review.
+Then record the reason and verify, as below.
+
+## Planned rollback drill (AC10)
+
+Only after a `confirm` PASS: run `assign` with the `drill` transition, move
+traffic to the verified flag-off revision with the same command, and verify.
+Record that the original flag-off behavior is restored.
+
+## After any rollback
+
+```bash
+python -m scripts.agent_ops.traffic_preflight verify --manifest "$MANIFEST"
+```
+
+The difference between the template and the serving revision is expected here and
+is declared through `last_candidate`. Verify that a plain request succeeds, agent
+mode returns 422, and the serving revision has the intended history and secret
+settings. If `verify` or one of these checks fails, make no further service
+change other than an emergency rollback. Preserve the local reports and the
+approved rollback target for the independent review.
 
 ## Evidence limits
+
+The traffic preflight cannot prevent a change made between its read and the
+operator's command; keep a controlled change window. Inherited secret references
+that use `latest` are compared as written, so revisions or instances can resolve
+different versions. Gate records are point-in-time evidence.
 
 The two reads compare instance announcements and application logs by identifier.
 An instance can be absent from both reads if both sources are missing or late.
