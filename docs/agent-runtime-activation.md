@@ -7,7 +7,9 @@ merge and P2 decisions before the steps that change repository or service state.
 ## Release and operator inputs
 
 1. Pin the reviewed ORQ-47 head. Record tests, required CI results, the final
-   paid smoke and the independent validation decision. Confirm that Conversation
+   paid smoke and the independent validation decision, or the operator's recorded
+   decision to validate after acceptance testing on a service without end users.
+   Confirm that Conversation
    History Enablement is stable on the deployed backend and that T10 and its
    validation evidence are intact.
 2. Before an approved merge, confirm the expected head and base in the PR and
