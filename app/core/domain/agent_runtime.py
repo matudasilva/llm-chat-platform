@@ -15,7 +15,7 @@ from .manual_model_catalog import ManualModelEntry
 from .types import ChatMessage
 
 WEB_SEARCH_TOOL_ID = "web_search"
-AGENT_PROMPT_VERSION = "agent-v1"
+AGENT_PROMPT_VERSION = "agent-v2"
 
 
 @dataclass(frozen=True, slots=True)

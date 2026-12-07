@@ -153,7 +153,7 @@ async def test_tool_run_persists_one_exchange_with_usage_and_agent_summary(monke
     usage = harness.session.usage
     assert len(usage) == 2 and len({row.request_id for row in usage}) == 1
     assert [str(row.message_id) for row in usage if row.message_id] == [done["assistant_message_id"]]
-    assert {row.prompt_version for row in usage} == {"agent-v1"}
+    assert {row.prompt_version for row in usage} == {"agent-v2"}
     assert harness.cache.reads == harness.cache.writes == 0
 
 
