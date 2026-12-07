@@ -3018,3 +3018,11 @@ The activation controls ran from the corrected gate on merge `132f805`.
 | After reactivation: agent run with web search on both agent models | completed |
 
 Operator manual acceptance and formal validation are pending.
+
+### Operator acceptance and agent instructions v2 (2026-12-07)
+
+Operator manual acceptance of the activated service: 8 pass, 1 partial, 1 fail. A read-only
+diagnosis found no contract violation: no current date was given to any model; search is a
+permission with automatic tool choice; the failed search request reached the per-request limit;
+conversation history was complete. Prompt version `agent-v2` adds the UTC date, search guidance,
+the search budget and citation rules without changing limits, quotas, settlement or tool choice.

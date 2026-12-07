@@ -1806,6 +1806,13 @@ Decision record: `docs/adr/022-agent-runtime-behind-a-framework-neutral-port.md`
    message, one usage row linked to the assistant message and one unlinked row per earlier
    model call, all with the same `request_id`.
 
+### Instructions
+
+The adapter builds the system text of each run (`system_prompt`, version `agent-v2` in usage
+rows) from an injectable UTC clock, the enforced search maximum and whether `web_search` is
+bound. It is part of the messages sent on every model call, so the byte-length token bound and
+the spend reservation include it.
+
 ### Preserved invariants
 
 `/chat` stays the only write path; `ProviderPort`, plain chat and the SSE event types are
