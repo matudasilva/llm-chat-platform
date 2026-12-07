@@ -3026,3 +3026,12 @@ diagnosis found no contract violation: no current date was given to any model; s
 permission with automatic tool choice; the failed search request reached the per-request limit;
 conversation history was complete. Prompt version `agent-v2` adds the UTC date, search guidance,
 the search budget and citation rules without changing limits, quotas, settlement or tool choice.
+
+Deployment of `agent-v2` (merge `7334781`, `linux/amd64` manifest
+`sha256:b35f9e20ff8791b60184fd689b9838740d45fcde7c56a0d8b08550394d32eee8`): flag-off and flag-on gates,
+traffic preflight, `final`, `confirm`, rollback drill, `verify` and reactivation all passed.
+
+Paid check, one run per model and question (5 runs, 8 searches, about USD 0.01): both models gave the
+correct date without searching; Nemotron searched when asked and Gemini declined to state an
+unsupported temperature. Both still answered the latest Python version wrongly, and one cited host
+does not resolve. Accuracy of search answers is not shown to have improved.
