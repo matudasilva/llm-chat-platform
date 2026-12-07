@@ -25,7 +25,7 @@ is operational in the deployed backend. RAG moves to a later ORQ with the same s
 | ORQ (provisional) | Title | Hard dependencies |
 |---|---|---|
 | ORQ-46 | RAG & Conversation History Enablement | ORQ-45 |
-| ORQ-47 | Framework-Agnostic Agent Runtime (web search, tool calling, read-only MCP) | ORQ-45 |
+| ORQ-47 | Framework-Agnostic Agent Runtime (web search, tool calling; read-only MCP deferred) | ORQ-45 |
 | ORQ-48 | Document Upload & Agentic RAG | ORQ-46, ORQ-47 |
 | ORQ-49 | Secure Access & Frontend | ORQ-45 |
 | ORQ-50 | Agent Observability & Evaluation | ORQ-47 |
@@ -46,7 +46,7 @@ is operational in the deployed backend. RAG moves to a later ORQ with the same s
    It also covers the Redis connectivity errors and the database connection-limit check
    listed under §Independent roadmap items.
 3. **ORQ-47 agent runtime, reuse-first.** A minimal `AgentRuntimePort` in the domain with
-   a Deep Agents adapter as the first implementation; `/chat` stays the only write path
+   a LangChain `create_agent` adapter as the first implementation; `/chat` stays the only write path
    and `ProviderPort` is unchanged for plain chat. Agent models are bound from catalog
    entries through an infrastructure model factory, as a direction conditional on
    ADR-022 (written in ORQ-47's PR). Agent mode initially has no `ResilientProvider`
@@ -59,6 +59,13 @@ is operational in the deployed backend. RAG moves to a later ORQ with the same s
    prices and terms verified before its spec; other providers possible later), read-only MCP, and the existing read capabilities only where their
    allowlists are approved. Caps on model calls, tool calls, wall time and cost,
    egress allowlists and a prompt-injection boundary ship with the first integration.
+   **Amendment (2026-12-04, ORQ-47 planning):** read-only MCP, Notion included, is deferred
+   until end-user authentication exists (ORQ-49), because the tenant header is not
+   authenticated. **Pending incorporation:** schedule it after ORQ-49, and re-check the
+   `mcp` version compatibility of any adapter library then.
+   **Amendment (2026-12-04, ORQ-47 T1):** Deep Agents failed the tool-allowlist gate, so
+   LangChain `create_agent` is the first adapter. Deep Agents stays a possible later adapter
+   behind the same port, subject to the same gate.
 4. **Observability and evaluation.** OpenTelemetry stays the instrumentation standard.
    Arize Phoenix (local) and NVIDIA NeMo Agent Toolkit are explicit ORQ-50 candidates;
    NeMo adoption is decided there after training results and a bounded evaluation. No LangSmith Plus, no
@@ -984,6 +991,7 @@ CO2e) this phase depends on.
 - **RAG enablement (moved out of ORQ-46).** Pending a later ORQ with the same safeguards: corpus scope decision, operational thresholds before measuring, inherited ORQ-37 gates, explicit approval and rollback.
 - **Usage-events audit endpoint is not tenant-scoped (pre-existing).** `GET /usage-events` lists events across tenants: the `usage_events` table has no tenant column, and the staging key is the only gate. Found during ORQ-44 smoke testing (2026-12-02). Decide the tenant model for audit reads before any exposure beyond staging.
 - **Redis connectivity and TLS (open; mandatory before ORQ-47 activation).** Diagnosed by ORQ-46: the configured host name did not resolve (last error seen 2026-12-02) and the client builds `redis://` only, while the provider requires TLS. Both recovery and TLS support are prerequisites of activating agent mode.
+- **Technical debt: database connection held across the response cache read (registered 2026-12-05, ORQ-47).** Non-streaming, non-bypassed `/chat` reads the cache inside the write transaction, so a stalled Redis holds a pooled PostgreSQL connection. Measured in a local lab (30 concurrent clients, Redis name never resolving): transaction up to 5 s with the current client; with the 1 s cache bound proposed in ORQ-47 (not implemented) up to 1.1 s, and throughput still about 6% of healthy. Removing it changes the transactional flow; not resolved in ORQ-47.
 - **Technical debt: service account least privilege (registered 2026-12-05, ORQ-46).** Review the accounts used by the deployed services and grant each only the permissions it needs.
 - **Secure frontend deployment and end-user authentication.** Planned as ORQ-49 (2026-12-04). Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
 
@@ -1321,7 +1329,8 @@ CO2e) this phase depends on.
   replaces items 2–6 of the Minimum Usable Platform track and reverses its "no MCP,
   LangGraph" line for tool calling, merging web search and native tool calling into
   ORQ-47. The agent runtime resumes the orchestrator line ADR-001 left pending,
-  through a port and a reused framework (Deep Agents) instead of a custom runtime.
+  through a port and a reused framework (Deep Agents; changed to LangChain `create_agent`
+  by the ORQ-47 T1 gate) instead of a custom runtime.
   ADR-022 is written in ORQ-47's PR; ORQ-45 changes no code and writes no ADR. The
   inherited ORQ-37 gates, ORQ-41 limitations and ORQ-44 residuals stay open. While
   the cross-provider reviewer is unavailable, ordinary gates may use a fresh

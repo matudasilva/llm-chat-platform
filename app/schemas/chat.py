@@ -19,6 +19,9 @@ class ChatStatus(str, Enum):
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     stream: bool = False
+    # ORQ-47: per-request opt-ins. `agent_search` consents to web search egress.
+    agent: bool = False
+    agent_search: bool = False
     model_id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
     conversation_id: Optional[UUID] = Field(

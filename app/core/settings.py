@@ -3,9 +3,10 @@ import json
 import math
 import os
 import re
+from urllib.parse import quote
 from typing import Annotated, Any
 
-from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator, model_validator
 
 from app.core.domain.conversation_title import DEFAULT_TITLE_MAX_CHARS, validate_title_max_chars
 
@@ -83,6 +84,8 @@ class Settings(BaseSettings):
     redis_port: int = 6379
     redis_db: int = 0
     redis_password: str | None = None
+    # TLS to Redis (managed services). Certificate and host name are always verified.
+    redis_ssl: bool = False
     chat_response_cache_ttl_s: int = 60
 
     # Defensive limits (hardening)
@@ -312,6 +315,17 @@ class Settings(BaseSettings):
     otel_flush_timeout_s: float = 5.0
     otel_shutdown_timeout_s: float = 5.0
 
+    # ORQ-47 agent runtime (ADR-022). Off by default. Search stays off unless a
+    # key is configured, and no model call is made for a model without a
+    # configured price. Both daily caps have a hard upper bound in the validators.
+    agent_mode_enabled: bool = False
+    agent_daily_spend_cap_usd: float = 1.0
+    # JSON array of {"provider", "model", "input_usd_per_1m",
+    # "output_usd_per_1m", "as_of"}.
+    agent_model_prices_json: str = "[]"
+    agent_search_api_key: SecretStr | None = None
+    agent_search_daily_cap: int = 30
+
     # Controlled Web Read (MVP): read-only, bounded external fetch surface.
     web_read_enabled: bool = True
     web_read_allow_http: bool = False
@@ -363,6 +377,20 @@ class Settings(BaseSettings):
         allowed = {"stub", "openai", "bedrock"}
         if value not in allowed:
             raise ValueError(f"provider must be one of: {sorted(allowed)}")
+        return value
+
+    @field_validator("agent_daily_spend_cap_usd")
+    @classmethod
+    def validate_agent_spend_cap(cls, value: float) -> float:
+        if not 0 <= value <= 1.0:
+            raise ValueError("agent_daily_spend_cap_usd must be between 0 and 1")
+        return value
+
+    @field_validator("agent_search_daily_cap")
+    @classmethod
+    def validate_agent_search_cap(cls, value: int) -> int:
+        if not 0 <= value <= 30:
+            raise ValueError("agent_search_daily_cap must be between 0 and 30")
         return value
 
     @field_validator("routing_policy")
@@ -801,9 +829,9 @@ class Settings(BaseSettings):
 
     @property
     def redis_url(self) -> str:
-        if self.redis_password:
-            return f"redis://:{self.redis_password}@{self.redis_host}:{self.redis_port}/{self.redis_db}"
-        return f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
+        scheme = "rediss" if self.redis_ssl else "redis"
+        auth = f":{quote(self.redis_password, safe='')}@" if self.redis_password else ""
+        return f"{scheme}://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
 
 _settings_env_file = os.getenv("APP_SETTINGS_ENV_FILE", ".env")

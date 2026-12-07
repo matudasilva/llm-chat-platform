@@ -10,11 +10,14 @@ from uuid import UUID
 from app.core.observability.tracing import set_attribute, span
 from app.core.observability.routing_evidence import RoutingEvidence
 
+from .agent_runtime import AgentRunInput, AgentRunResult, AgentRuntimePort, AGENT_PROMPT_VERSION
+from .manual_model_catalog import ManualModelEntry
 from .provider_factory import ProviderResolver
+from .provider_prompt import messages_for_provider
 from .routing.routing_types import RoutingContext
 from .types import ChatMessage
 from .chat_types import ChatServiceResult
-from .provider import ProviderInput, ProviderPort, ProviderStreamResult
+from .provider import ProviderInput, ProviderPort, ProviderResult, ProviderStreamResult
 from .errors import ProviderTimeoutError, ProviderExecutionError
 from .provider_errors import ProviderError, ProviderErrorKind
 
@@ -34,6 +37,7 @@ class StreamChatResult:
     request_id: UUID
     assistant_message: ChatMessage
     provider_result: ProviderStreamResult | None
+    agent: AgentRunResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,12 +159,14 @@ class ChatService:
         provider_resolver: ProviderResolver | None = None,
         routing_context_builder: RoutingContextBuilder | None = None,
         execution_configuration_id: str | None = None,
+        agent_runtime: AgentRuntimePort | None = None,
     ) -> None:
         if provider is None and provider_resolver is None:
             raise ValueError("provider or provider_resolver is required")
         if provider_resolver is not None and routing_context_builder is None:
             raise ValueError("routing_context_builder is required when provider_resolver is set")
         self._execution_configuration_id = execution_configuration_id
+        self._agent_runtime = agent_runtime
         self._provider = provider
         self._timeout_s = timeout_s
         self._provider_resolver = provider_resolver
@@ -372,6 +378,58 @@ class ChatService:
             ),
             get_final_result=final_result,
         )
+
+    async def stream_agent(
+        self,
+        *,
+        request_id: UUID,
+        tenant_id: str,
+        messages: Sequence[ChatMessage],
+        provider_metadata: dict[str, Any] | None = None,
+        model: ManualModelEntry,
+        tool_ids: tuple[str, ...] = (),
+    ) -> ChatServiceStreamSession:
+        """Run the agent runtime behind the same session shape as `stream_chat`.
+
+        No provider resolution, routing or fallback applies (ADR-022). The
+        chunk stream is buffered: it yields only once a final answer exists.
+        """
+        if self._agent_runtime is None:
+            raise ProviderExecutionError("agent runtime is not configured")
+        rendered = messages_for_provider(
+            ProviderInput(request_id=request_id, messages=messages, metadata=provider_metadata)
+        )
+        session = await self._agent_runtime.stream(
+            AgentRunInput(
+                request_id=request_id,
+                tenant_id=tenant_id,
+                messages=tuple(rendered),
+                model=model,
+                tool_ids=tool_ids,
+            )
+        )
+
+        async def final_result() -> StreamChatResult:
+            result = await session.get_final_result()
+            last = result.model_calls[-1]
+            provider_result = ProviderResult(
+                content=result.text,
+                provider=model.provider,
+                model_version=model.model,
+                prompt_version=AGENT_PROMPT_VERSION,
+                input_tokens=last.input_tokens,
+                output_tokens=last.output_tokens,
+                total_tokens=last.total_tokens,
+                latency_ms=last.latency_ms,
+            )
+            return StreamChatResult(
+                request_id=request_id,
+                assistant_message=ChatMessage(role="assistant", content=result.text),
+                provider_result=ProviderStreamResult(content=result.text, provider_result=provider_result),
+                agent=result,
+            )
+
+        return ChatServiceStreamSession(chunks=session.chunks, get_final_result=final_result)
 
     def _resolve_provider(
         self,

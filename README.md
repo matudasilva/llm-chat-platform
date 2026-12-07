@@ -507,6 +507,35 @@ activated.
 
 **Note:** ML-based routing (logistic regression for cheap-vs-smart model selection) is deferred. The current runtime uses only the heuristic routing seam with `static` as the default policy.
 
+### Redis over TLS
+
+`REDIS_SSL=false` (default) connects with `redis://`, as local development does.
+`REDIS_SSL=true` connects with `rediss://`: the certificate chain and the host name
+are always verified and no setting disables that. `REDIS_PASSWORD` may contain any
+character. Client defaults apply: 5 s to connect, 5 s per response, no retry. The
+response cache stays best-effort and agent budgets stay fail-closed. With TLS on,
+startup pings Redis once (at most 5 s) and logs `redis.tls.ready` or
+`redis.tls.unavailable`; it never stops startup.
+
+The Redis host name is resolved by a short-lived child process (`app/infra/redis_resolution.py`),
+started from one thread of its own and killed 3 s after the lookup was registered, so a name
+server that never answers cannot occupy the event loop's shared lookup threads that PostgreSQL
+and provider calls also use. At most one lookup runs per host; the connection then goes to the
+returned address and TLS still verifies the configured host name. Each response-cache read or
+write is bounded to 1 s. The mechanism relies on Linux (`PR_SET_PDEATHSIG`) and does not change
+the `/chat` write transaction.
+The Redis host name is passed as a child-process argument and is visible to processes in the
+same container.
+
+Behaviour while Redis is unreachable: agent mode refuses, cache operations become misses, and
+plain chat keeps answering **with a significant degradation**: each cache operation can delay a
+request by up to 1 s, and in the measured load (30 clients, local PostgreSQL, stub provider)
+throughput fell to about 6% of healthy (14 against 227 requests per second), with every request
+still succeeding in under 3.2 s. This is a documented residual risk, not full availability. The
+cache read of a non-streaming request runs inside the write transaction, so its database
+connection is held for that time; this is recorded as separate technical debt. TLS to Redis has
+been tested locally only.
+
 ## Migrations
 
 ```bash
@@ -537,7 +566,10 @@ python -m pytest -q \
   tests/api/test_health_readyz.py \
   tests/api/test_request_ids.py \
   tests/api/test_request_size_limit.py \
-  tests/api/test_structured_logging.py
+  tests/api/test_structured_logging.py \
+  tests/api/test_orq47_agent_chat.py \
+  tests/infra/agent \
+  tests/infra/test_redis_tls.py
 ```
 
 * Default Docker build validation:
@@ -740,6 +772,71 @@ is disabled. Browser access to the backend needs the staging key. Secure fronten
 end-user authentication are a separate roadmap item, not part of this feature.
 
 
+### Agent mode (ORQ-47, disabled by default)
+
+See the [activation runbook](docs/agent-runtime-activation.md) for Redis checks,
+revision evidence and operator rollback.
+
+An opt-in `/chat` request can run a bounded tool-using agent behind a framework-neutral port
+(`AgentRuntimePort`, ADR-022; LangChain `create_agent` adapter in `app/infra/agent/`). Plain
+chat is unchanged. It has not been deployed or activated. A local smoke on 2026-12-04 ran one question without tools
+and one with search against Bedrock Nemotron Nano 3 30B and Vertex Gemini 3.5 Flash-Lite.
+
+**Request.** `{"stream": true, "model_id": "<id>", "agent": true, "agent_search": false}`.
+It is refused with 422, before any spend, unless `AGENT_MODE_ENABLED=true`, the request
+streams, and `model_id` names a catalog entry with both the `chat` and `agent` roles.
+`agent_search` also needs a configured search key.
+
+**Response.** Buffered: one `token` event with the whole answer, then `done` with an `agent`
+object (`stop_reason`, `model_call_count`, tool name, status and latency). Any limit or
+failure before a final answer gives an `error` event with `error_kind` `agent_<reason>` and
+persists nothing. History is included; retrieval, the response cache and provider fallback
+are not used.
+
+**Per-request maximums:** 6 model calls, 6 tool calls, 3 searches, 8,000 characters per tool
+result, 90 s deadline, 120,000 tokens, 30 s per call. At most 2 agent runs per instance; a
+further request is refused as `agent_busy` before it spends. A model call abandoned at a
+deadline or disconnect keeps its slot until it ends.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AGENT_MODE_ENABLED` | `false` | Master switch |
+| `AGENT_MODEL_PRICES_JSON` | `[]` | `provider`, `model`, `input_usd_per_1m`, `output_usd_per_1m`, `as_of`; no price, no call |
+| `AGENT_DAILY_SPEND_CAP_USD` | `1.0` | Shared UTC-day cap, at most 1 |
+| `AGENT_SEARCH_API_KEY` | unset | Tavily key; search is off without it |
+| `AGENT_SEARCH_DAILY_CAP` | `30` | Shared UTC-day searches, at most 30 |
+
+Each model call reserves its worst-case cost in Redis before it is sent. Missing usage, or
+usage above the reservation, fails the run; excess also disables agent mode for that day.
+Output tokens are taken as total minus input when the provider's counters say less. A response
+that stops for any reason other than completion, tool use or the token cap (safety, content
+filter, unknown) fails the run and is not persisted. Without Redis no call is made.
+
+**Search and your data.** `agent_search` consents to sending any text the model derives from
+the message, the history or earlier results to the search provider: nothing in context is
+guaranteed to stay inside. Queries are limited to 200 characters and screened for common
+secret shapes, which does not catch transformed values. Use no sensitive information. Search
+uses basic depth on one fixed host without redirects or retries. Before activation, verify the
+provider's free monthly credits and disable paid use; if that cannot be confirmed, leave the
+key unset.
+
+**Known ways a limit can be exceeded:**
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Redis data lost or evicted | The day's spend and search counters restart | Provider budget alerts notify but do not limit spend; no paid search on the provider account |
+| Provider bills more than the byte-length bound | A call and every call already reserved when its excess settles can each pass their reservation | Excess charged on return and agent mode disabled for the day, subject to settlement failures below |
+| Settlement not recorded or partial | A reservation may remain over-counted; an unrecorded excess leaves agent mode enabled, and an excess incremented before a script failure may be counted without the disable marker | Later reservations remain within the cap. The run fails on excess, settlement is not retried, and failure is logged |
+| Call abandoned at the deadline or on disconnect | It keeps running and is billed | Reservation kept; per-instance in-flight bound |
+| Several instances | The in-flight bound is per instance | Daily caps are shared |
+| Stale price entry | The cap under-counts | `as_of` recorded; re-check before activation |
+| Monthly search credits | 30 a day may not fit a free monthly allowance | Verify before activation; the account must refuse, not charge |
+
+For the settlement and concurrency exposure, daily billed spend is at most the cap times
+one plus the largest ratio of a call's excess to its reservation, with or without the
+disable marker. No finite maximum is claimed for that excess ratio. This bound does not
+cover counter loss, stale prices, or billing after an abandoned call beyond its reservation.
+
 ## Non-Goals
 
 This project intentionally does not:
@@ -863,7 +960,7 @@ Minimal chat frontend delivered in the separate [`llm-chat-platform-web`](../llm
 ### Explicitly Not Implemented
 
 - ML-based routing (logistic regression for cheap-vs-smart model selection; deferred for later implementation)
-- Generic `/chat` tool integration beyond the bounded ORQ-25 RAG context
+- Generic `/chat` tool integration: agent mode (ORQ-47) offers web search only and is disabled by default
 - RAG evaluation harness, golden-set expansion, and contextual-retrieval A/B testing
 - Generic MCP tools runtime (read/write endpoints remain specific)
 - Browser automation

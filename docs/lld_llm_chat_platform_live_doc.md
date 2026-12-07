@@ -289,7 +289,11 @@ docs/
 * APP_ENV: development|production
 * LOG_LEVEL: INFO|DEBUG|...
 * DATABASE_URL: postgresql+asyncpg://...
-* REDIS_URL: redis://... (best-effort non-streaming response cache)
+* REDIS_HOST, REDIS_PORT, REDIS_DB, REDIS_PASSWORD: Redis (best-effort non-streaming response cache; agent quotas, fail-closed)
+* REDIS_SSL: false (default, `redis://`) | true (`rediss://`, certificate and host name verified; startup logs `redis.tls.ready|unavailable`)
+* Redis name resolution (`app/infra/redis_resolution.py`): a child process killed at a 3 s deadline from registration, one lookup per host, so a stalled lookup cannot starve the shared resolver threads; each cache read/write is bounded to 1 s. While Redis is unreachable plain chat keeps answering with a significant throughput degradation (about 6% of healthy in the measured load); not full availability. Linux only
+* The Redis host name is a child-process argument visible to processes in the same container.
+* Agent spend: an unrecorded settlement can leave an excess uncounted; a partially failed Redis script can count it without setting the disable marker. Calls already reserved when the first excess settles can each exceed their reservations. Later reservations remain within the counter's cap. For this settlement and concurrency exposure, billed spend per UTC day is at most the cap times one plus the largest ratio of a call's excess to its reservation; no finite maximum is claimed for that ratio. Counter loss, stale prices and abandoned calls remain separate risks. Provider budget alerts notify and do not limit spend.
 * PROVIDER: stub|openai|bedrock
 * PRIMARY_PROVIDER: optional primary provider override; takes precedence over `PROVIDER`
 * FALLBACK_PROVIDER: optional single-hop fallback provider override; takes precedence over `fallback_provider`
@@ -1778,6 +1782,34 @@ CORSMiddleware            (outermost — added last)
 **Deprecation:** `GET /ui` (the single-file demo UI) is marked deprecated as of this ORQ — it now logs a `deprecated_endpoint_used` warning on every request. It is not removed; removal is tracked for ORQ-20 once the new frontend is the sole runtime surface.
 
 **Unaffected:** `/chat` contract and SSE event semantics, `ChatService`, `ProviderPort`/`ResilientProvider`, persistence/transaction boundaries, and `TenantMiddleware`'s own extraction/fallback logic are all unchanged by this addition.
+
+## Addendum — Agent Runtime (ORQ-47, disabled by default)
+
+Decision record: `docs/adr/022-agent-runtime-behind-a-framework-neutral-port.md`.
+
+### Components
+
+* `app/core/domain/agent_runtime.py`: `AgentRuntimePort`, neutral types, limits, stop reasons.
+* `app/infra/agent/`: `create_agent` adapter, model factory, search client and daily quotas.
+  Imported only for agent requests.
+* `ChatService.stream_agent`: renders messages with the existing prompt rendering and returns
+  the plain streaming session shape.
+
+### Request flow
+
+1. Admission refuses an invalid opt-in with 422 before any dependency spends or reads.
+2. History is assembled as for plain chat; retrieval is skipped.
+3. For an existing conversation a short ownership read refuses unknown or foreign ids.
+4. The agent takes one of 2 per-instance run slots, then runs outside any database
+   transaction; its output is buffered. A blocked or unknown stop reason fails the run.
+5. The existing transaction re-checks ownership and persists one user and one assistant
+   message, one usage row linked to the assistant message and one unlinked row per earlier
+   model call, all with the same `request_id`.
+
+### Preserved invariants
+
+`/chat` stays the only write path; `ProviderPort`, plain chat and the SSE event types are
+unchanged; no migration; telemetry stays best-effort; no fallback after emission.
 
 ## Appendices
 

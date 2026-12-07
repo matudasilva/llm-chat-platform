@@ -2856,3 +2856,132 @@ gate's measurement and result automatically before an infrastructure transition.
 ---
 
 **End of appendix — complements the live LLD document**
+
+---
+
+## Appendix AS — ORQ-47 agent runtime implementation (2026-12-04)
+
+Implementation of ADR-022. Evidence is local and hermetic or against throwaway containers; no
+real model or search provider was called, and nothing was deployed or activated.
+
+* Dependency gate: only `boto3`, `botocore`, `certifi` and the development `httpx` pin changed;
+  25 packages added. Image 392,140,366 to 515,509,774 bytes; median startup to `/health`
+  1230 ms to 1276 ms.
+* Adapter gate: Deep Agents 0.7.44 left `read_file` dispatchable; `create_agent` binds and
+  dispatches only the allowlist.
+* Hermetic suite: 2551 passed, 363 skipped. Two ignored evidence files from earlier ORQs are
+  needed for 78 of those tests and were copied into a temporary clone.
+* Redis quota scripts: `tests/infra/agent/test_quotas.py` with `AGENT_TEST_REDIS_URL`, 16
+  passed.
+* Local end-to-end run (real PostgreSQL, Redis and server; scripted model and search): tool and
+  existing-conversation requests persisted, another tenant was refused, feedback returned 200,
+  and no model call or search followed a client disconnect during the silent period.
+
+Follow-up after the implementation review (2026-12-04): in-flight admission is per run;
+abnormal stop reasons are rejected; billed output is derived from the reported total; the
+search screen covers prefixed, suffixed and quoted secret assignments; no model call starts
+after a run is closed; request metrics sum all agent calls; the agent tests run in CI.
+
+Hermetic suite after the follow-up: 2576 passed, 363 skipped. CI has not run on this branch.
+
+Local live smoke (2026-12-04, operator authorized; supersedes the "no real provider" statement
+above): four `/chat` agent requests on Bedrock Nemotron Nano 3 30B and Vertex Gemini 3.5
+Flash-Lite ended in `done` with persisted messages; both search cases made one successful search.
+Estimated cost USD 0.0006. One Nemotron arithmetic answer did not contain the expected number.
+Nothing was deployed or activated.
+
+Redis TLS and dependency reproducibility (2026-12-05). Branch pushed; CI, Guardrails and
+Governance Reconciliation succeeded on `4ee0cf3` (1411 passed, 284 skipped in the CI subset).
+
+* Reproducibility debt recorded by ORQ-46 (installs did not follow the lock, and the lock did not
+  describe the deployed image): resolved on this branch, effective on `main` only after merge.
+  `requirements.txt` applies the lock; all 67 versions of the serving image are in it, plus 25
+  packages the agent runtime adds; the base image is the digest of that build. `make lock-check`
+  regenerates it and a test pins the digest and the files CI and the image install. Not pinned:
+  artifact hashes, `apt-get` packages, test-only tools.
+* Merged with `main` `2ae87f8` in a throwaway clone: 2736 passed, 390 skipped; the 27
+  conversation-history PostgreSQL 16 tests passed.
+* Redis TLS (`REDIS_SSL`): hermetic tests for validation, time bounds and degradation; quota
+  scripts run against a local TLS-only Redis; an image with an unreachable TLS Redis boots,
+  answers `/health` and logs `redis.tls.unavailable`. Not tested against the managed service.
+* Found open, then remediated by T10 below: a stalled name resolution for the Redis host starved
+  the shared resolver threads. With the production event loop and a resolver that never answers,
+  0.5 pings per second were enough to make lookups of another host fail. Existing settings only
+  raise the load it tolerates.
+
+Nothing was deployed or activated.
+
+### T10: containment of Redis name resolution (2026-12-06)
+
+* Cause and options: the event loop in production (uvloop) resolves names on a few threads that
+  PostgreSQL and provider calls also use, and giving up on a lookup does not free its thread.
+  The asyncio loop was evaluated first and does not contain it (new PostgreSQL connections still
+  timed out, up to 7.1 s). Only a separate resolution plus a 1 s bound on cache operations met the
+  criteria.
+* Mechanism: `app/infra/redis_resolution.py`. One lookup per host and port, in a child process
+  started from one thread of its own, with a 3 s deadline counted from registration, killed and
+  collected when it passes; callers on any event loop share it; no result cache and no retry;
+  scoped IPv6 skipped; one 5 s connect deadline; the socket goes to the returned address and TLS
+  verifies the configured host name. The child asks the kernel to kill it if its parent dies
+  (`PR_SET_PDEATHSIG` through `ctypes`, Linux only); an alarm is the backstop. A connection that
+  joins a lookup begun before a DNS change can receive the previous address; a lookup past its
+  deadline is not joined and delivers no address. No absolute bound is claimed on process start and
+  collection; a child in an uninterruptible state would keep Redis unavailable (never observed).
+  If the kernel refuses `PR_SET_PDEATHSIG` the lookup fails and the startup ping reports
+  `redis.tls.unavailable`; it is not a readiness gate for later instances.
+  The Redis host name is passed as a child-process argument and is visible to processes in the
+  same container; this residual is accepted.
+* Cache: each response-cache read or write ends within 1 s as a miss or a logged error. Agent
+  budgets stay fail-closed (2 s per quota operation). The `/chat` write transaction is unchanged.
+* Validation on the definitive code, in the image built from the lock, local PostgreSQL by name, stub
+  provider, a DNS server that never answers the Redis host, 30 non-streaming and 5 streaming clients
+  for 90 s on one CPU: 1,335 plain and 477 streaming requests, none failed, slowest 3.10 s;
+  15 of 15 new PostgreSQL connections in 0.00 s; 3,624 persisted message pairs for 3,624 successful
+  requests; 2,670 cache errors logged; agent quota refused within 1.05 s; recovery 0.0 s after the
+  resolver answered. The same run on the unmodified branch: 270 plain requests, median 10.1 s,
+  slowest 15.2 s, new PostgreSQL connections timing out (6 of 6, 8 s). Healthy operation is
+  unchanged (95th percentile 0.158 s, 227.6 requests per second). Blackhole DNS, 20 s, 10 pings per
+  second: 0 of 8 lookups of another host failed (8 of 8 for the unmodified client), Redis operations
+  ended at 3.02 s, one thread and one child at most, first success 2 s after the server answered.
+* Documented limitation, accepted by the operator: while Redis is unreachable plain chat keeps
+  working but throughput falls to about 6% of healthy (14 against 227 requests per second) because
+  each cache operation holds a request for up to 1 s. Not full availability.
+* Technical debt, not solved: the cache read of non-streaming chat runs inside the write
+  transaction and holds its database connection while Redis answers (recorded in the roadmap).
+
+### Settlement exposure (2026-12-07)
+
+An unrecorded settlement leaves the reservation counted but may leave excess uncounted. A Redis
+script can also increment the counter and fail before setting the disable marker; its earlier
+writes are not rolled back. Calls already reserved when an excess settles can each exceed their
+reservations. Later reservations remain within the counter's cap. For these settlement and
+concurrency outcomes, billed spend per UTC day is at most the cap times one plus the largest
+ratio of a call's excess to its reservation; no finite maximum is claimed for that ratio.
+Provider budget alerts notify and do not limit spend. Counter loss, stale prices and abandoned
+calls are separate residual risks.
+* Tests: `tests/infra/test_redis_resolution.py` (14: sharing across four loops, deadline from
+  registration with delayed start and collection, recovery, previous address, abandoned callers,
+  scoped IPv6, abrupt parent death, late results on a busy loop), `tests/infra/test_redis_containment.py`
+  (9: cache, quota and other hosts under a stalled lookup; connect, handshake and response stalls
+  for reads and writes; plain request persisting one pair; address changes; TLS checks) and the
+  updated `tests/infra/test_redis_tls.py`. Mutations were checked: removing the 1 s bound or the
+  parent-death call fails them.
+
+Nothing was deployed or activated.
+
+### Traffic assignment preflight (D35, 2026-12-07)
+
+The inherited deployment preflight blocks once a no-traffic candidate makes the service template
+differ from the serving revision, and has no path to a retry from that state.
+`scripts/agent_ops/traffic_preflight.py` adds, read only: `assign` before a planned traffic
+assignment, `redeploy` for a no-traffic retry or recovery of a known difference, and `verify` after
+a rollback. The inherited preflight, the log gate and the Redis check are unchanged, and an
+emergency rollback does not depend on the new control.
+
+* Local tests: `tests/scripts/agent_ops/test_traffic_preflight.py` with synthetic descriptions that
+  follow the field names of the running service.
+* Not verified: the control has not run against the service. Template equality after a deployment
+  by image digest has not been observed; the first `to-flag-off` PASS gates the first traffic
+  assignment.
+
+Nothing was deployed or activated.
