@@ -779,7 +779,8 @@ revision evidence and operator rollback.
 
 An opt-in `/chat` request can run a bounded tool-using agent behind a framework-neutral port
 (`AgentRuntimePort`, ADR-022; LangChain `create_agent` adapter in `app/infra/agent/`). Plain
-chat is unchanged. It has not been deployed or activated. A local smoke on 2026-12-04 ran one question without tools
+chat is unchanged. It is enabled only on the deployed acceptance service, which has no end users
+(activation evidence in the appendix); the default stays off. A local smoke on 2026-12-04 ran one question without tools
 and one with search against Bedrock Nemotron Nano 3 30B and Vertex Gemini 3.5 Flash-Lite.
 
 **Request.** `{"stream": true, "model_id": "<id>", "agent": true, "agent_search": false}`.
@@ -792,6 +793,13 @@ object (`stop_reason`, `model_call_count`, tool name, status and latency). Any l
 failure before a final answer gives an `error` event with `error_kind` `agent_<reason>` and
 persists nothing. History is included; retrieval, the response cache and provider fallback
 are not used.
+
+**Instructions (prompt version `agent-v2`).** The same text for every provider: the current UTC
+date and time with the user's time zone stated as unknown, and no invented references, dates,
+URLs or figures. With search bound, the model is told when to search, its search budget, to cite
+the URLs returned and to say when they do not support a claim; without it, not to claim a search.
+These are instructions, not guarantees: tool choice stays automatic and answers are not verified.
+Plain chat receives none of this.
 
 **Per-request maximums:** 6 model calls, 6 tool calls, 3 searches, 8,000 characters per tool
 result, 90 s deadline, 120,000 tokens, 30 s per call. At most 2 agent runs per instance; a
@@ -956,6 +964,15 @@ Minimal chat frontend delivered in the separate [`llm-chat-platform-web`](../llm
 - Deploy pipeline (ORQ-20)
 - Internal Docs Retrieval / RAG Baseline with per-tenant corpus scoping (ORQ-21)
 - Routing/classifier panel (ORQ-22/23)
+
+**Required before any real multi-user use**
+- Tenant scoping of `GET /usage-events` and of `UsageEvent` (deferred by ADR-003, still open)
+
+**Agent follow-ups (not scheduled)**
+- Current date in plain chat (shared prompt rendering and cache keys)
+- A distinct `error_kind` for the daily search limit
+- Answering with partial results when the search budget ends (changes the limit contract)
+- Math rendering and a structured source list in the web client
 
 ### Explicitly Not Implemented
 
