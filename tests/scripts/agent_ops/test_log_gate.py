@@ -17,7 +17,7 @@ TARGET = {'project': 'example-project', 'region': 'us-central1', 'service': 'exa
 
 
 def entry(kind, ident, text):
-    return {'logName': 'projects/example-project/logs/' + kind,
+    return {'logName': 'projects/example-project/logs/run.googleapis.com%2F' + kind,
             'timestamp': '2026-01-01T00:00:00Z', 'insertId': ident,
             'resource': {'type': 'cloud_run_revision', 'labels': {
                 'project_id': TARGET['project'], 'location': TARGET['region'],
@@ -33,6 +33,18 @@ def test_instance_sets_must_agree_and_show_ready():
     logs[1]['labels']['instanceId'] = 'instance-b'
     with pytest.raises(log_gate.GateError, match='readiness'):
         log_gate.readiness(log_gate.project_read(logs, TARGET, 100))
+
+
+@pytest.mark.parametrize('name', [
+    'projects/example-project/logs/stdout',
+    'projects/other-project/logs/run.googleapis.com%2Fstdout',
+    'projects/example-project/logs/cloudaudit.googleapis.com%2Fsystem_event',
+])
+def test_only_the_names_cloud_run_writes_are_accepted(name):
+    item = entry('stdout', '1', '12:00:00 INFO app redis.tls.ready')
+    item['logName'] = name
+    with pytest.raises(log_gate.GateError, match='log_type'):
+        log_gate.project_read([item], TARGET, 100)
 
 
 def test_duplicate_and_wrong_project_block():
@@ -563,7 +575,7 @@ def test_complete_activation_sequence_uses_only_read_commands_and_redacts_eviden
         assert 'resource.labels.location="us-central1"' in first[2]
         assert all(not flag.startswith(('--region', '--location')) for flag in first)
         for kind in log_gate.LOG_KINDS:
-            assert f'projects/example-project/logs/{kind}"' in first[2]
+            assert f'projects/example-project/logs/run.googleapis.com%2F{kind}"' in first[2]
 
 
 @pytest.mark.parametrize(('mode', 'failure'), [

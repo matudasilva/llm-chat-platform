@@ -23,6 +23,8 @@ import uuid
 PHASE_IDS = {'ready': 1, 'cache': 2, 'agent': 1, 'final': 0, 'confirm': 0}
 TRAFFIC_PHASES = {'final', 'confirm'}
 LOG_KINDS = ('stdout', 'stderr', 'varlog%2Fsystem', 'requests')
+# Cloud Run writes its logs as projects/<project>/logs/run.googleapis.com%2F<kind>.
+LOG_PREFIX = 'run.googleapis.com%2F'
 MAX_OUTPUT = 64 * 1024 * 1024
 COMMAND_SECONDS = 60
 INVOCATION_SECONDS = 300
@@ -44,6 +46,10 @@ class CommandError(GateError):
     def __init__(self, check, uncollected_pid=None):
         super().__init__(check)
         self.uncollected_pid = uncollected_pid
+
+
+def log_name(target, kind):
+    return f"projects/{target['project']}/logs/{LOG_PREFIX}{kind}"
 
 
 def digest(value):
@@ -87,8 +93,8 @@ def project_log(entry, target):
             raise GateError('target')
         if 'project_number' in labels and labels['project_number'] != target.get('project_number'):
             raise GateError('target')
-        log_type = identity[0].rsplit('/', 1)[-1]
-        if log_type not in LOG_KINDS or identity[0] != f"projects/{target['project']}/logs/{log_type}":
+        log_type = identity[0].rsplit('/', 1)[-1].removeprefix(LOG_PREFIX)
+        if log_type not in LOG_KINDS or identity[0] != log_name(target, log_type):
             raise GateError('log_type')
         instance = entry.get('labels', {}).get('instanceId')
         if log_type != 'requests' and (not isinstance(instance, str) or not instance):
@@ -407,7 +413,7 @@ def describe_command(target):
 
 
 def logs_command(target, lower, upper, limit):
-    names = ' OR '.join(f'logName="projects/{target["project"]}/logs/{kind}"' for kind in LOG_KINDS)
+    names = ' OR '.join(f'logName="{log_name(target, kind)}"' for kind in LOG_KINDS)
     filters = [
         'resource.type="cloud_run_revision"',
         f'resource.labels.project_id="{target["project"]}"',
