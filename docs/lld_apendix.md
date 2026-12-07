@@ -2929,6 +2929,8 @@ Nothing was deployed or activated.
   collection; a child in an uninterruptible state would keep Redis unavailable (never observed).
   If the kernel refuses `PR_SET_PDEATHSIG` the lookup fails and the startup ping reports
   `redis.tls.unavailable`; it is not a readiness gate for later instances.
+  The Redis host name is passed as a child-process argument and is visible to processes in the
+  same container; this residual is accepted.
 * Cache: each response-cache read or write ends within 1 s as a miss or a logged error. Agent
   budgets stay fail-closed (2 s per quota operation). The `/chat` write transaction is unchanged.
 * Validation on the definitive code, in the image built from the lock, local PostgreSQL by name, stub
@@ -2946,6 +2948,17 @@ Nothing was deployed or activated.
   each cache operation holds a request for up to 1 s. Not full availability.
 * Technical debt, not solved: the cache read of non-streaming chat runs inside the write
   transaction and holds its database connection while Redis answers (recorded in the roadmap).
+
+### Settlement exposure (2026-12-07)
+
+An unrecorded settlement leaves the reservation counted but may leave excess uncounted. A Redis
+script can also increment the counter and fail before setting the disable marker; its earlier
+writes are not rolled back. Calls already reserved when an excess settles can each exceed their
+reservations. Later reservations remain within the counter's cap. For these settlement and
+concurrency outcomes, billed spend per UTC day is at most the cap times one plus the largest
+ratio of a call's excess to its reservation; no finite maximum is claimed for that ratio.
+Provider budget alerts notify and do not limit spend. Counter loss, stale prices and abandoned
+calls are separate residual risks.
 * Tests: `tests/infra/test_redis_resolution.py` (14: sharing across four loops, deadline from
   registration with delayed start and collection, recovery, previous address, abandoned callers,
   scoped IPv6, abrupt parent death, late results on a busy loop), `tests/infra/test_redis_containment.py`

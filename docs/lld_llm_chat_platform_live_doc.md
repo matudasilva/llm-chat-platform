@@ -292,6 +292,8 @@ docs/
 * REDIS_HOST, REDIS_PORT, REDIS_DB, REDIS_PASSWORD: Redis (best-effort non-streaming response cache; agent quotas, fail-closed)
 * REDIS_SSL: false (default, `redis://`) | true (`rediss://`, certificate and host name verified; startup logs `redis.tls.ready|unavailable`)
 * Redis name resolution (`app/infra/redis_resolution.py`): a child process killed at a 3 s deadline from registration, one lookup per host, so a stalled lookup cannot starve the shared resolver threads; each cache read/write is bounded to 1 s. While Redis is unreachable plain chat keeps answering with a significant throughput degradation (about 6% of healthy in the measured load); not full availability. Linux only
+* The Redis host name is a child-process argument visible to processes in the same container.
+* Agent spend: an unrecorded settlement can leave an excess uncounted; a partially failed Redis script can count it without setting the disable marker. Calls already reserved when the first excess settles can each exceed their reservations. Later reservations remain within the counter's cap. For this settlement and concurrency exposure, billed spend per UTC day is at most the cap times one plus the largest ratio of a call's excess to its reservation; no finite maximum is claimed for that ratio. Counter loss, stale prices and abandoned calls remain separate risks. Provider budget alerts notify and do not limit spend.
 * PROVIDER: stub|openai|bedrock
 * PRIMARY_PROVIDER: optional primary provider override; takes precedence over `PROVIDER`
 * FALLBACK_PROVIDER: optional single-hop fallback provider override; takes precedence over `fallback_provider`

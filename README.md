@@ -524,6 +524,8 @@ and provider calls also use. At most one lookup runs per host; the connection th
 returned address and TLS still verifies the configured host name. Each response-cache read or
 write is bounded to 1 s. The mechanism relies on Linux (`PR_SET_PDEATHSIG`) and does not change
 the `/chat` write transaction.
+The Redis host name is passed as a child-process argument and is visible to processes in the
+same container.
 
 Behaviour while Redis is unreachable: agent mode refuses, cache operations become misses, and
 plain chat keeps answering **with a significant degradation**: each cache operation can delay a
@@ -772,6 +774,9 @@ end-user authentication are a separate roadmap item, not part of this feature.
 
 ### Agent mode (ORQ-47, disabled by default)
 
+See the [activation runbook](docs/agent-runtime-activation.md) for Redis checks,
+revision evidence and operator rollback.
+
 An opt-in `/chat` request can run a bounded tool-using agent behind a framework-neutral port
 (`AgentRuntimePort`, ADR-022; LangChain `create_agent` adapter in `app/infra/agent/`). Plain
 chat is unchanged. It has not been deployed or activated. A local smoke on 2026-12-04 ran one question without tools
@@ -819,12 +824,18 @@ key unset.
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| Redis data lost or evicted | The day's spend and search counters restart | Provider budget alerts; no paid search on the provider account |
-| Provider bills more than the byte-length bound | One call can pass its reservation | Charged on return; agent mode disabled for the day |
+| Redis data lost or evicted | The day's spend and search counters restart | Provider budget alerts notify but do not limit spend; no paid search on the provider account |
+| Provider bills more than the byte-length bound | A call and every call already reserved when its excess settles can each pass their reservation | Excess charged on return and agent mode disabled for the day, subject to settlement failures below |
+| Settlement not recorded or partial | A reservation may remain over-counted; an unrecorded excess leaves agent mode enabled, and an excess incremented before a script failure may be counted without the disable marker | Later reservations remain within the cap. The run fails on excess, settlement is not retried, and failure is logged |
 | Call abandoned at the deadline or on disconnect | It keeps running and is billed | Reservation kept; per-instance in-flight bound |
 | Several instances | The in-flight bound is per instance | Daily caps are shared |
 | Stale price entry | The cap under-counts | `as_of` recorded; re-check before activation |
 | Monthly search credits | 30 a day may not fit a free monthly allowance | Verify before activation; the account must refuse, not charge |
+
+For the settlement and concurrency exposure, daily billed spend is at most the cap times
+one plus the largest ratio of a call's excess to its reservation, with or without the
+disable marker. No finite maximum is claimed for that excess ratio. This bound does not
+cover counter loss, stale prices, or billing after an abandoned call beyond its reservation.
 
 ## Non-Goals
 
