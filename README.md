@@ -965,7 +965,8 @@ Minimal chat frontend delivered in the separate [`llm-chat-platform-web`](../llm
 - Internal Docs Retrieval / RAG Baseline with per-tenant corpus scoping (ORQ-21)
 - Routing/classifier panel (ORQ-22/23)
 
-**Required before any real multi-user use**
+**Required before any third-party access** (accepted temporarily, for personal use only)
+- Authentication and tenant authorization: the tenant header is client-asserted
 - Tenant scoping of `GET /usage-events` and of `UsageEvent` (deferred by ADR-003, still open)
 
 **Agent follow-ups (not scheduled)**
@@ -973,6 +974,8 @@ Minimal chat frontend delivered in the separate [`llm-chat-platform-web`](../llm
 - A distinct `error_kind` for the daily search limit
 - Answering with partial results when the search budget ends (changes the limit contract)
 - Math rendering and a structured source list in the web client
+- Systematic model evaluation, search grounding quality and a Tavily versus Exa comparison
+- Capability-aware model routing and deterministic calculation tools
 
 ### Explicitly Not Implemented
 

@@ -3035,3 +3035,21 @@ Paid check, one run per model and question (5 runs, 8 searches, about USD 0.01):
 correct date without searching; Nemotron searched when asked and Gemini declined to state an
 unsupported temperature. Both still answered the latest Python version wrongly, and one cited host
 does not resolve. Accuracy of search answers is not shown to have improved.
+
+### ORQ-47 functional acceptance of agent-v2 (2026-12-08)
+
+The operator ran five checks on the serving revision: 3 pass, 2 partial.
+
+| Check | Result |
+|---|---|
+| Current date, Bedrock model | pass (correct UTC date) |
+| Current date, Vertex AI model | pass (correct UTC date) |
+| Search allowed but not needed | partial: Gemini answered correctly in one call without searching; Nemotron did not solve 25 x 16, asked needless clarifications and mixed languages |
+| Web search and sources | partial: Nemotron asked needless clarifications, showed `ask`/`final` tags and gave an outdated Python version without searching; Gemini hit the search limit once, then used two searches and missed the latest patch release |
+| Conventional chat, both models | pass |
+
+The unused-search note and the search limit message worked. The operator accepted the
+implementation functionally with these quality limitations, and no further prompt change is planned
+in ORQ-47. This acceptance is not independent validation and does not by itself satisfy the
+acceptance criteria. Formal validation and governance sync are pending. Follow-up candidates are
+registered in the project roadmap.
