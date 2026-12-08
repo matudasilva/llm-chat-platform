@@ -6,12 +6,19 @@ existing diagram.
 
 | tipo | alcance | archivo | generado/manual | última actualización | refresh_pending | refresh_baseline |
 |---|---|---|---|---|---|---|
-| context | producto | `context.svg` | generado | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
-| architecture | framework | `architecture.svg` | generado | 2026-11-23 | sí | `sha256:8e8e52510578c13175b0fdd7aad545d4e5c91e46cd6f557f8e6f181b7bd9e7bc` |
-| structural | producto | `structural.svg` | manual | 2026-11-29 | sí | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
-| deployment | producto | `deployment.svg` | manual | 2026-11-29 | sí | `sha256:a267caf7754993b42576f6374a3e2f941ffdb0fbc81c2610eba50854043eaf00` |
-| behavior | producto | `behavior.svg` | manual | 2026-11-30 | sí | `sha256:5f11f693dc902cfdb8bb272423223603656f5aa2d86b962d8d8ed9bd67e1ff58` |
-| erd | producto | `erd.svg` | manual | 2026-11-30 | sí | `sha256:5f11f693dc902cfdb8bb272423223603656f5aa2d86b962d8d8ed9bd67e1ff58` |
+| context | producto | `context.svg` | generado | 2026-12-08 | no | `sha256:3a4997d8cccf1355dcf033754f346b4efc1908187b60853e89259b4467998167` |
+| architecture | framework | `architecture.svg` | generado | 2026-12-08 | no | `sha256:3a4997d8cccf1355dcf033754f346b4efc1908187b60853e89259b4467998167` |
+| structural | producto | `structural.svg` | manual | 2026-12-08 | no | `sha256:3a4997d8cccf1355dcf033754f346b4efc1908187b60853e89259b4467998167` |
+| deployment | producto | `deployment.svg` | manual | 2026-12-08 | no | `sha256:3a4997d8cccf1355dcf033754f346b4efc1908187b60853e89259b4467998167` |
+| behavior | producto | `behavior.svg` | manual | 2026-12-08 | no | `sha256:3a4997d8cccf1355dcf033754f346b4efc1908187b60853e89259b4467998167` |
+| erd | producto | `erd.svg` | manual | 2026-12-08 | no | `sha256:3a4997d8cccf1355dcf033754f346b4efc1908187b60853e89259b4467998167` |
+
+## ORQ-47 replan result (2026-12-08)
+
+`structural`, `deployment` and `behavior` were refreshed (`adopt`): agent runtime port and adapter,
+web search service and agent quotas, and the roadmap state after ORQ-44 to ORQ-47. `context`,
+`architecture` and `erd` were acknowledged (`ack`): no actor listed in the mission, framework
+installation layout or database schema changed.
 
 ## ORQ-44 Stage A refresh (2026-11-30)
 

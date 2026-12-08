@@ -20,6 +20,11 @@ dependency installation, paid calls or production activation.
 is operational in the deployed backend. RAG moves to a later ORQ with the same safeguards (see
 §Independent roadmap items).
 
+**Amendment (2026-12-08, ORQ-47):** ORQ-47 is closed with accepted deviations and merged
+(`e20bb69`). Agent mode is active in production on the code before the validation corrections;
+the search and Vertex timeout corrections are not deployed. See §Decisions closed by ORQ and
+§Agent runtime candidates.
+
 ### Reuse-first daily-use track — registered 2026-12-04
 
 | ORQ (provisional) | Title | Hard dependencies |
@@ -1363,6 +1368,12 @@ Minor, none observed in operation; they concern operator controls and their test
   exception, and the cross-provider reviewer is prioritized for architecture, security
   and isolation reviews once available. There is no general waiver of mandatory
   controls.
+- **Agent runtime behind a framework-neutral port** (ORQ-47, closed 2026-12-08, ADR-022):
+  a bounded tool-using agent on `/chat`, off by request default, with LangChain `create_agent`
+  as first adapter and Tavily as only search provider. Closure is not full compliance: AC5 is
+  partial (title call outside the per-request limits; 1 ms Vertex timeout floor), the last
+  independent review rated it `fail`, and the operator accepted both deviations. Authentication
+  of the tenant header is mandatory before any third-party access.
 
 ## Related
 
