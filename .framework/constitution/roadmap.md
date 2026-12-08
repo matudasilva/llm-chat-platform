@@ -1006,6 +1006,8 @@ Unnumbered and unscheduled; numbering belongs to `fw-plan`. Observations behind 
 - **Deterministic calculation tools.** One agent model did not solve a simple multiplication.
 - **Temporal context for conventional chat.** Only agent runs receive the current date.
 - **Mathematical rendering** in the web client.
+- **Comprehensive agent deadline enforcement** (accepted deviations of ORQ-47 validation). The Vertex transport timeout has a 1 ms floor above a smaller remaining time, and the model transport timer starts after worker dispatch and client construction, so it can end slightly after the request deadline; the awaited result is already bounded. Cover both providers.
+- **Title generation budget accounting** (accepted deviation of ORQ-47 validation). The conversation title call of a new agent conversation is outside the per-request agent limits and the agent spend cap (ADR-022). Decide whether to count it, skip it for agent requests or specify the exclusion.
 - **Authentication and tenant authorization.** The shared key and the client-asserted tenant header are accepted temporarily, for personal use only. Resolving this, including tenant scoping of `GET /usage-events`, is **mandatory before any third-party access**. Extends the secure deployment and end-user authentication item above.
 
 ## Deferred findings from ORQ-47 validation (registered 2026-12-08)
