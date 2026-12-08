@@ -136,7 +136,9 @@ def _serve_tls_redis(folder):
                     '-keyout', str(folder / 'key.pem'), '-out', str(folder / 'cert.pem'),
                     '-days', '1', '-subj', '/CN=localhost',
                     '-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True)
-    (folder / 'key.pem').chmod(0o644)
+    # The container user must read both files, whatever the caller's umask.
+    for name in ('key.pem', 'cert.pem'):
+        (folder / name).chmod(0o644)
     name = 'orq47-check-' + uuid.uuid4().hex
     password = uuid.uuid4().hex + ':@/?'
     subprocess.run(['docker', 'run', '--rm', '-d', '--name', name, '-p', '127.0.0.1::6379',
@@ -341,6 +343,19 @@ def _instrumented_worker(mode, username=None):
 
         client.ping, client.set, client.eval = hooked_ping, hooked_set, hooked_eval
         client.ttl, client.delete = hooked_ttl, hooked_delete
+        execute, seen = client.execute_command, {}
+
+        async def boundary_execute(*command, **options):
+            name = command[0].lower()
+            seen[name] = occurrence = seen.get(name, 0) + 1  # captured: the TTL reads run concurrently
+            if mode == 'trace':
+                print('command ' + name, flush=True)
+            pause(f'before:{name}:{occurrence}')
+            result = await execute(*command, **options)
+            pause(f'after:{name}:{occurrence}')
+            return result
+
+        client.execute_command = boundary_execute
         return client
 
     redis_check.resolve = hooked_resolve
@@ -372,10 +387,68 @@ def _await_pid(path, process):
     return int(path.read_text(encoding='utf-8'))
 
 
+# Redis state changes only through commands, so a kill at any instant leaves the state of one of these
+# boundaries. The expiry wait polls EXISTS a variable number of times; the polls are read-only.
+SCRIPT_CALL = ['eval', 'ttl', 'ttl']
+COMMANDS = ['ping', 'set', 'get', 'exists', *SCRIPT_CALL * 4, 'del']
+
+
+def _boundaries():
+    seen = {}
+    points = ['before:ping:1']
+    for name in COMMANDS:
+        seen[name] = seen.get(name, 0) + 1
+        points.append(f'after:{name}:{seen[name]}')
+    return points
+
+
+def test_kill_boundaries_cover_every_command_the_check_sends(tls_check):
+    import itertools
+    import subprocess
+
+    _, cli, _, _ = tls_check
+    result = subprocess.run(_instrumented_command('trace', cli), capture_output=True, text=True, timeout=40)
+
+    assert result.returncode == 0, result.stderr
+    sent = [line.split()[1] for line in result.stdout.splitlines() if line.startswith('command ')]
+    collapsed = []
+    for name, group in itertools.groupby(sent):
+        collapsed += [name] if name == 'exists' else list(group)
+    assert collapsed == COMMANDS
+
+
+@pytest.mark.parametrize('point', _boundaries())
+def test_killed_at_a_command_boundary_leaves_only_scoped_expiring_keys(tls_check, tmp_path, point):
+    import subprocess
+
+    _, cli, admin, record = tls_check
+    baseline = set(admin.scan_iter())
+    with subprocess.Popen(_instrumented_command(point, cli),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            assert _await_pid(tmp_path / 'ready', proc) == proc.pid
+            data = json.loads(record.read_text(encoding='utf-8'))
+            assert data['verdict'] == 'BLOCK'
+            proc.kill()
+            _, stderr = proc.communicate(timeout=3)
+            assert proc.returncode < 0
+            assert f"prefix={data['prefix']} record={record}" in stderr
+            left = set(admin.scan_iter()) - baseline
+            assert all(key.startswith(data['prefix']) for key in left)
+            # -2: the short-lived key expired between the scan and this read.
+            assert all(ttl == -2 or 0 <= ttl <= redis_check.TTL for ttl in map(admin.ttl, left))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=3)
+            if record.exists():
+                for key in admin.scan_iter(match=json.loads(record.read_text(encoding='utf-8'))['prefix'] + '*'):
+                    admin.delete(key)
+
+
 @pytest.mark.parametrize('case', ['resolve', 'ping', 'expiry', 'reservation', 'settlement', 'cleanup',
-                                  'random', 'acl_after_eval'])
+                                  'acl_after_eval'])
 def test_killed_at_step_leaves_only_scoped_keys(tls_check, tmp_path, monkeypatch, case):
-    import random
     import subprocess
     import uuid
 
@@ -387,7 +460,7 @@ def test_killed_at_step_leaves_only_scoped_keys(tls_check, tmp_path, monkeypatch
         password = uuid.uuid4().hex
         admin.execute_command('ACL', 'SETUSER', username, 'on', '>' + password, '~*', '+@all', '-expire')
         monkeypatch.setenv('AC13_TEST_PASSWORD', password)
-    mode = random.Random(47).choice(['resolve', 'ping', 'expiry', 'reservation', 'settlement', 'cleanup']) if case == 'random' else case
+    mode = case
     with subprocess.Popen(_instrumented_command(mode, cli, username),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
         try:

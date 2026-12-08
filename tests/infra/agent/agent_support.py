@@ -102,10 +102,12 @@ class MemoryStore:
 class SearchLog:
     def __init__(self, result: Any = "<untrusted_tool_result>\n[]\n</untrusted_tool_result>") -> None:
         self.queries: list[str] = []
+        self.timeouts: list[float] = []
         self.result = result
 
     async def __call__(self, query: str, *, timeout_s: float, max_chars: int) -> str:
         self.queries.append(query)
+        self.timeouts.append(timeout_s)
         if isinstance(self.result, BaseException):
             raise self.result
         return self.result

@@ -73,17 +73,19 @@ async def test_a_stalled_lookup_is_contained_for_cache_quota_and_other_hosts(mon
         async def other_host():
             return await asyncio.get_running_loop().getaddrinfo("localhost", 80)
 
-        results = await asyncio.gather(
-            *[_read(cache) for _ in range(60)], *[_write(cache) for _ in range(60)],
-            *[reserve() for _ in range(60)], other_host(),
-        )
-        reads, writes, reserves = results[:60], results[60:120], results[120:180]
-        assert all(found is None and took <= 1.5 for found, took in reads)  # a miss within 1 s
-        assert all(took <= 1.5 for took in writes)
-        assert all(took <= 2.5 for took in reserves)  # the agent refuses within 2 s, no provider call
-        assert results[180]  # another host resolved through the loop meanwhile
-        assert len(rr._inflight) <= 1  # one lookup (one thread, one child) for all 180 operations
-        _no_connection_left(client)
+        # Concurrent, then repeated: the later waves start while the stall goes on, past a lookup deadline.
+        for _ in range(3):
+            results = await asyncio.gather(
+                *[_read(cache) for _ in range(60)], *[_write(cache) for _ in range(60)],
+                *[reserve() for _ in range(60)], other_host(),
+            )
+            reads, writes, reserves = results[:60], results[60:120], results[120:180]
+            assert all(found is None and took <= 1.5 for found, took in reads)  # a miss within 1 s
+            assert all(took <= 1.5 for took in writes)
+            assert all(took <= 2.5 for took in reserves)  # the agent refuses within 2 s, no provider call
+            assert results[180]  # another host resolved through the loop meanwhile
+            assert len(rr._inflight) <= 1  # one lookup (one thread, one child) for all operations
+            _no_connection_left(client)
 
         flag.write_text("")  # the resolver answers
         deadline = time.monotonic() + 8
@@ -126,12 +128,20 @@ async def test_a_stalled_connect_handshake_or_response_ends_each_cache_operation
         await follow_up.aclose()
 
 
-@pytest.mark.parametrize("stall", ["tls", "response"])
+@pytest.mark.parametrize("stall", ["connect", "tls", "response"])
 async def test_a_non_streaming_plain_request_persists_exactly_one_pair_under_a_stall(
     monkeypatch, tls_files, stall  # noqa: F811
 ):
-    server = (_server(silent=True) if stall == "tls"
-              else _server(context=_server_context(tls_files), silent_after_hello=True))
+    if stall == "connect":
+        async def never(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(asyncio, "open_connection", never)
+        server = _server(context=_server_context(tls_files))
+    elif stall == "tls":
+        server = _server(silent=True)
+    else:
+        server = _server(context=_server_context(tls_files), silent_after_hello=True)
     async with server as (port, _, _):
         client = create_redis_client(_settings(port).redis_url, decode_responses=True,
                                      ssl_ca_certs=str(tls_files / "ca.pem"))

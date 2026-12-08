@@ -226,8 +226,9 @@ class _Run:
                 if refusal is not None:
                     status = "refused"
                     return f"Search refused: {refusal}. Nothing was sent."
-                timeout = self.call_timeout()
+                self.call_timeout()  # no quota is used once the deadline has passed
                 await self.runtime.search_quota.reserve()
+                timeout = self.call_timeout()  # the reservation took part of the deadline
                 try:
                     result = await asyncio.wait_for(
                         self.runtime.search(

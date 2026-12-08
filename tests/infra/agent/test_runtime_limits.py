@@ -191,6 +191,22 @@ async def test_call_timeout_never_exceeds_the_remaining_deadline():
     assert 0 < model.build_timeouts[0] <= 5.0
 
 
+async def test_search_timeout_is_computed_after_the_quota_reservation():
+    class SlowSearchReservation(MemoryStore):
+        async def reserve(self, key, disabled_key, amount, cap):
+            if cap == 30:  # the search quota; model spend reservations are in micro-USD
+                await asyncio.sleep(0.5)
+            return await super().reserve(key, disabled_key, amount, cap)
+
+    search = SearchLog()
+    model = ScriptedModel(search_request(), answer())
+
+    await runtime(model, store=SlowSearchReservation(), search=search).run(
+        run_input(tools=("web_search",), deadline_s=3.0))
+
+    assert 0 < search.timeouts[0] <= 2.5
+
+
 def _blocked(release: threading.Event):
     def step():
         release.wait(30)

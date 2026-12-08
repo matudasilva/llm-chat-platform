@@ -138,4 +138,4 @@ def test_vertex_client_makes_a_single_attempt(monkeypatch):
 
     build_chat_model(entry, timeout_s=6.2, vertex_project_id="project-x")
 
-    assert (seen["max_retries"], seen["timeout"], seen["max_output_tokens"], seen["vertexai"]) == (1, 7, 64, True)
+    assert (seen["max_retries"], seen["timeout"], seen["max_output_tokens"], seen["vertexai"]) == (1, 6.2, 64, True)

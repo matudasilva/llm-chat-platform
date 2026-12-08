@@ -7,6 +7,7 @@ programs; no network or DNS server is involved. Linux only: the process checks r
 import asyncio
 import gc
 import os
+import pathlib
 import signal
 import subprocess
 import sys
@@ -22,6 +23,15 @@ import uvloop
 from app.infra import redis_resolution as rr
 
 HOST = "redis.example"
+
+
+def _is_running(pid: int) -> bool:
+    """A single read: the process may vanish at any moment, and a zombie is not running."""
+    try:
+        stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def program(body: str) -> str:
@@ -270,11 +280,20 @@ def test_child_dies_with_an_abruptly_killed_parent_and_nothing_accumulates(tmp_p
         parent.send_signal(signal.SIGKILL)
         parent.wait()
         gone = time.monotonic() + 3
-        while time.monotonic() < gone and os.path.exists(f"/proc/{pid}") and "Z" not in open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1][:3]:
+        while time.monotonic() < gone and _is_running(pid):
             time.sleep(0.05)
-        alive = os.path.exists(f"/proc/{pid}") and "Z" not in open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1][:3]
-        survivors.append(alive)
+        survivors.append(_is_running(pid))
     assert survivors == [False] * 5  # killed by the kernel at once, far inside the 31 s alarm
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, ProcessLookupError])
+def test_a_process_that_disappears_while_observed_is_not_running(monkeypatch, error):
+    def vanished(self, *args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(pathlib.Path, "read_text", vanished)
+
+    assert _is_running(os.getpid()) is False
 
 
 def test_a_busy_loop_never_hands_out_an_address_after_the_deadline(monkeypatch):

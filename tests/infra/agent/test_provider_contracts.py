@@ -150,3 +150,15 @@ async def test_vertex_retryable_error_is_attempted_once(monkeypatch, status):
 
     assert caught.value.reason is AgentStopReason.model_error
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize(("remaining_s", "expected_s"), [(6.2, 6.2), (0.0004, 0.001)])
+async def test_vertex_transport_timeout_is_the_remaining_time(monkeypatch, remaining_s, expected_s):
+    """Not rounded up; and never 0 ms, which the SDK reads as no timeout."""
+    sent = _vertex_transport(monkeypatch, [{"candidates": [{"content": {"role": "model", "parts": [{"text": "x"}]},
+                                                            "finishReason": "STOP"}]}])
+    model = build_chat_model(GEMINI, timeout_s=remaining_s, vertex_project_id="example-project")
+
+    model.invoke("hello")
+
+    assert sent[0][1] == pytest.approx(expected_s)
