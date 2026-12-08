@@ -995,6 +995,19 @@ CO2e) this phase depends on.
 - **Technical debt: service account least privilege (registered 2026-12-05, ORQ-46).** Review the accounts used by the deployed services and grant each only the permissions it needs.
 - **Secure frontend deployment and end-user authentication.** Planned as ORQ-49 (2026-12-04). Deploy the frontend securely (it runs locally today, the Vercel deployment is disabled) and replace the shared staging key with end-user authentication. Registered from ORQ-44; not started.
 
+## Agent runtime candidates (registered 2026-12-08, ORQ-47 functional acceptance)
+
+Unnumbered and unscheduled; numbering belongs to `fw-plan`. Observations behind them: `docs/lld_apendix.md`, ORQ-47 functional acceptance.
+
+- **Systematic model evaluation.** A fixed question set with repeated runs, before any further prompt or model decision.
+- **Search retrieval quality and factual grounding.** Current-version and weather answers were wrong or unsupported, and one cited host does not resolve.
+- **Tavily versus Exa evaluation.** Compare retrieval quality, cost and limits on the same question set.
+- **Capability-aware model routing.** The two agent models differ in tool use, arithmetic and language consistency.
+- **Deterministic calculation tools.** One agent model did not solve a simple multiplication.
+- **Temporal context for conventional chat.** Only agent runs receive the current date.
+- **Mathematical rendering** in the web client.
+- **Authentication and tenant authorization.** The shared key and the client-asserted tenant header are accepted temporarily, for personal use only. Resolving this, including tenant scoping of `GET /usage-events`, is **mandatory before any third-party access**. Extends the secure deployment and end-user authentication item above.
+
 ## Open decisions
 
 - Energy/CO2e estimation methodology per request.
