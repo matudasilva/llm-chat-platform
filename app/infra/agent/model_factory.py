@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from app.core.domain.manual_model_catalog import ManualModelEntry
@@ -41,7 +40,9 @@ def build_chat_model(entry: ManualModelEntry, *, timeout_s: float, vertex_projec
             project=vertex_project_id,
             location=entry.location,
             max_output_tokens=entry.max_output_tokens,
-            timeout=math.ceil(timeout_s),
+            # Never past the remaining time. The SDK truncates to milliseconds and reads 0 as
+            # no timeout, so the floor is 1 ms.
+            timeout=max(timeout_s, 0.001),
             # 1 means a single attempt; 0 would restore the SDK default.
             max_retries=1,
         )

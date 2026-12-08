@@ -50,11 +50,38 @@ Negative:
 - No incremental output. The first agent request of a process pays the library import (about
   one second measured in the image).
 - Failed runs leave usage only in logs and spans.
-- The daily counters restart if Redis loses its data. If Redis cannot be written when usage
-  exceeds a reservation, the run still fails but the day is not marked disabled.
+- The daily limits are maximums with known ways to exceed them (below).
 - Image grows by about 123 MB.
-- The conversation title upgrade (ADR-021), when on, is a separate model call outside the
-  agent budget.
+- The conversation title upgrade (ADR-021) is outside the agent's execution and cost boundary
+  (below).
+
+## Ways a limit can be exceeded
+
+- **Redis data lost or evicted:** the day's model-spend and search counters restart at zero.
+- **Provider bills more than the byte-length bound:** that call, and every call already reserved on
+  any instance when the first excess is settled, can each pass its reservation.
+- **Settlement not recorded or partial** (Redis unavailable, instance lost, or the script failing
+  part-way): usage within the reservation stays over-counted; an excess may be left uncounted, or
+  counted without disabling agent mode. The run still fails on an excess.
+- **Call abandoned at the deadline or on disconnect:** it keeps running and is billed; its
+  reservation is kept.
+- **Several instances:** the in-flight bound is per instance; the daily caps are shared.
+- **Stale price entry:** the spend cap under-counts.
+- **Monthly search credits:** the daily search cap may not fit the provider's free allowance.
+
+For any concurrency and settlement outcome, billed model spend per UTC day is at most the cap times
+(1 + the largest ratio of a call's excess to its reservation). No finite maximum is claimed for that
+ratio. Provider budget alerts notify; they do not limit spend.
+
+## Conversation title upgrade boundary
+
+When `CONVERSATION_TITLE_ENABLED` is on, a `/chat` request that creates a conversation, agent mode
+included, makes one more model call after the commit and after the stream: one attempt on the task
+model, bounded by its own settings (first-message extract, output tokens and deadline; ADR-021). It
+is not counted in the agent's model-call, token or deadline limits, and its cost is neither reserved
+nor counted against the daily agent spend cap. The agent limits are specified per request, so for a
+new conversation this is a deviation from that wording, not a compliant reading: such a request can
+make one model call more than the limit.
 
 ## Alternatives considered
 

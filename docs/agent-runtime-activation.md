@@ -53,7 +53,9 @@ APP_SETTINGS_ENV_FILE= python -m scripts.agent_ops.redis_check \
   --port "$REDIS_PORT" --db "$REDIS_DB" --record "$REDIS_RECORD"
 ```
 
-Require exit zero and a PASS record before deployment. Retain the printed
+Require exit zero and a PASS record before deployment. A record left by a run that did not exit
+zero is not valid, even if it reads PASS (an interruption can arrive after it was written): discard
+it and run the check again with a new record path. Retain the printed
 `orq47:check:<uuid>:` prefix. After a failure or interruption, inspect only keys
 under that exact prefix. If an interrupted partial script left a key without an
 expiry, delete only the keys under the recorded prefix using the approved Redis
